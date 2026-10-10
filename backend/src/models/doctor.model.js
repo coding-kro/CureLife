@@ -82,7 +82,7 @@ const doctorSchema = new Schema(
     schedule: {
       type: Map,
       of: [String],
-      default: () => ({}),
+      default: {},
     },
 
     success: {
