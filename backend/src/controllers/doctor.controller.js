@@ -2,7 +2,7 @@ import { doctorModel } from '../models/doctor.model.js';
 import { uploadToCloudinary } from '../utils/cloudinary.js';
 import JWT from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
-
+import fs from 'fs';
 // HELPER FUNCTIONS
 
 // this function will convert time 12hrs to number of minutes since midnight
@@ -83,6 +83,15 @@ export const createDoctorController = async (req, res) => {
     });
 
     if (existingDoctor) {
+      // If an image was uploaded before the duplicate email check fails, clean it up!
+      if (req.file?.path) {
+        try {
+          fs.unlinkSync(req.file.path);
+        } catch (err) {
+          console.error('Failed to delete local temp file:', err);
+        }
+      }
+
       return res.status(400).json({
         success: false,
         message: 'Email already exists.',
@@ -93,13 +102,24 @@ export const createDoctorController = async (req, res) => {
     let imagePublicId = body.imagePublicId || null;
 
     if (req.file?.path) {
-      const uploaded = await uploadToCloudinary(
-        req.file.path,
-        'curelife/doctors',
-      );
-      imageUrl = uploaded?.secure_url || uploaded?.url || imageUrl;
-      imagePublicId =
-        uploaded?.public_id || uploaded?.publicId || imagePublicId;
+      try {
+        const uploaded = await uploadToCloudinary(
+          req.file.path,
+          'curelife/doctors',
+        );
+        imageUrl = uploaded?.secure_url || uploaded?.url || imageUrl;
+        imagePublicId =
+          uploaded?.public_id || uploaded?.publicId || imagePublicId;
+      } finally {
+        // FIXED: Ensure temp file cleanup always runs safely inside a try/finally block
+        if (req.file?.path && fs.existsSync(req.file.path)) {
+          try {
+            fs.unlinkSync(req.file.path);
+          } catch (unlinkError) {
+            console.error('Failed to delete local temp file:', unlinkError);
+          }
+        }
+      }
     }
 
     const schedule = parseScheduleInput(body.schedule);
@@ -155,6 +175,18 @@ export const createDoctorController = async (req, res) => {
       token,
     });
   } catch (err) {
+    // Clean up temp file if an unhandled exception occurred mid-execution
+    if (req.file?.path && fs.existsSync(req.file.path)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch (unlinkError) {
+        console.error(
+          'Failed to delete local temp file on error:',
+          unlinkError,
+        );
+      }
+    }
+
     console.error('Error in createDoctorController:', err);
     return res.status(500).json({
       success: false,
