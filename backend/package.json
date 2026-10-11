@@ -12,6 +12,7 @@
   "dependencies": {
     "@clerk/clerk-sdk-node": "^4.13.23",
     "@clerk/express": "^2.1.78",
+    "bcrypt": "^6.0.0",
     "body-parser": "^2.3.0",
     "cloudinary": "^2.11.0",
     "cors": "^2.8.6",

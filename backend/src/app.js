@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import { clerkMiddleware } from '@clerk/express';
+import { doctorRouter } from './routes/doctor.route.js';
 
 export const app = express();
 
@@ -11,6 +12,8 @@ app.use(express.urlencoded({ limit: '10mb', extended: true }));
 app.use(clerkMiddleware());
 
 // Routes
+app.use('/api/doctors', doctorRouter);
+
 app.get('/', (req, res) => {
   res.send('API WORKING');
 });
