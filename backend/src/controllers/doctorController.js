@@ -72,7 +72,7 @@ export const createDoctorController = async (req, res) => {
     if (!body.email || !body.password || !body.name) {
       return res.status(400).json({
         success: false,
-        message: 'Name, email and password is required.',
+        message: 'Name, email and password are required.',
       });
     }
 
@@ -127,13 +127,22 @@ export const createDoctorController = async (req, res) => {
 
     await doc.save();
 
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      console.warn('JWT SECRET is not defined');
+      return res.status(500).json({
+        success: false,
+        message: 'Server Misconfigured',
+      });
+    }
+
     const token = JWT.sign(
       {
         id: doc._id.toString(),
         email: doc.email,
         role: 'doctor',
       },
-      process.env.JWT_SECRET,
+      secret,
       { expiresIn: '7d' },
     );
 
@@ -147,6 +156,75 @@ export const createDoctorController = async (req, res) => {
     });
   } catch (err) {
     console.error('Error in createDoctorController:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error.',
+    });
+  }
+};
+
+// to login Doctor
+export const doctorLoginController = async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email and Password are required.',
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const doc = await doctorModel
+      .findOne({ email: normalizedEmail })
+      .select('+password');
+
+    if (!doc) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials',
+      });
+    }
+
+    const isPassTrue = await bcrypt.compare(password, doc.password);
+
+    if (!isPassTrue) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials',
+      });
+    }
+
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      console.warn('JWT SECRET is not defined');
+      return res.status(500).json({
+        success: false,
+        message: 'Server Misconfigured',
+      });
+    }
+
+    const token = JWT.sign(
+      {
+        id: doc._id.toString(),
+        email: doc.email,
+        role: 'doctor',
+      },
+      secret,
+      { expiresIn: '7d' },
+    );
+
+    const out = normalizeDocForClient(doc.toObject());
+    delete out.password;
+
+    return res.status(201).json({
+      success: true,
+      token,
+      data: out,
+    });
+  } catch (err) {
+    console.error('Error in doctorLoginController:', err);
     return res.status(500).json({
       success: false,
       message: 'Internal server error.',
