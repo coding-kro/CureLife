@@ -1,75 +1,150 @@
+import mongoose from 'mongoose';
 import { doctorModel } from '../models/doctor.model.js';
-import { uploadToCloudinary } from '../utils/cloudinary.js';
+import {
+  deleteFromCloudinary,
+  uploadToCloudinary,
+} from '../utils/cloudinary.js';
 import JWT from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
-import fs from 'fs';
-// HELPER FUNCTIONS
+import fs from 'node:fs';
 
-// this function will convert time 12hrs to number of minutes since midnight
-// and return AM or PM
-const parseTimeToMinutes = (t = '') => {
-  const [time = '0:00', ampm = ''] = (t || '').split(' ');
-  const [hh = 0, mm = 0] = time.split(':').map(Number);
-  let h = hh % 12;
-  if ((ampm || '').toUpperCase() === 'PM') h += 12;
-  return h * 60 + (mm || 0);
+// Helper functions
+
+const removeTempFile = (filePath) => {
+  if (!filePath) return;
+
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch (error) {
+    console.error('Failed to remove temporary upload:', error.message);
+  }
 };
 
-// this function remove duplicate slot and return the slot filter by time
+const parseTimeToMinutes = (value = '') => {
+  if (typeof value !== 'string') return Infinity;
+
+  const match = value.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!match) return Infinity;
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const period = match[3].toUpperCase();
+
+  if (hours < 1 || hours > 12 || minutes < 0 || minutes > 59) {
+    return Infinity;
+  }
+
+  let normalizedHours = hours % 12;
+  if (period === 'PM') normalizedHours += 12;
+
+  return normalizedHours * 60 + minutes;
+};
+
 function dedupeAndSortSchedule(schedule = {}) {
-  const out = {};
-  Object.entries(schedule).forEach(([date, slots]) => {
-    if (!Array.isArray(slots)) return;
-    const uniq = Array.from(new Set(slots));
-    uniq.sort((a, b) => parseTimeToMinutes(a) - parseTimeToMinutes(b));
-    out[date] = uniq;
-  });
-  return out;
+  if (!schedule || typeof schedule !== 'object' || Array.isArray(schedule)) {
+    throw new Error('Schedule must be an object keyed by date.');
+  }
+
+  const result = {};
+
+  for (const [date, slots] of Object.entries(schedule)) {
+    if (!Array.isArray(slots)) {
+      throw new Error(`Schedule slots for ${date} must be an array.`);
+    }
+
+    const validSlots = slots.filter(
+      (slot) =>
+        typeof slot === 'string' && parseTimeToMinutes(slot) !== Infinity,
+    );
+
+    if (validSlots.length !== slots.length) {
+      throw new Error(`Schedule for ${date} contains an invalid time slot.`);
+    }
+
+    result[date] = [...new Set(validSlots)].sort(
+      (a, b) => parseTimeToMinutes(a) - parseTimeToMinutes(b),
+    );
+  }
+
+  return result;
 }
 
-// this function accept the obj or json string
-function parseScheduleInput(s) {
-  if (!s) return {};
-  if (typeof s === 'string') {
+function parseScheduleInput(input) {
+  if (input === undefined || input === null || input === '') {
+    return {};
+  }
+
+  let schedule = input;
+
+  if (typeof schedule === 'string') {
     try {
-      s = JSON.parse(s);
+      schedule = JSON.parse(schedule);
     } catch {
-      return {};
+      throw new Error('Schedule must contain valid JSON.');
     }
   }
-  return dedupeAndSortSchedule(s || {});
+
+  return dedupeAndSortSchedule(schedule);
 }
 
-// this function will convert doctor data into a plain text
 function normalizeDocForClient(raw = {}) {
   const doc = { ...raw };
 
-  // convert Mongoose Map to plain object
-  if (doc.schedule && typeof doc.schedule.forEach === 'function') {
-    const obj = {};
-    doc.schedule.forEach((val, key) => {
-      obj[key] = Array.isArray(val) ? val : [];
+  if (doc.schedule instanceof Map) {
+    doc.schedule = Object.fromEntries(doc.schedule);
+  } else if (doc.schedule && typeof doc.schedule.forEach === 'function') {
+    const scheduleObject = {};
+
+    doc.schedule.forEach((value, key) => {
+      scheduleObject[key] = Array.isArray(value) ? value : [];
     });
-    doc.schedule = obj;
+
+    doc.schedule = scheduleObject;
   } else if (!doc.schedule || typeof doc.schedule !== 'object') {
     doc.schedule = {};
   }
 
-  doc.availability =
-    doc.availability === undefined ? 'Available' : doc.availability;
-  doc.patients = doc.patients ?? '';
-  doc.rating = doc.rating ?? 0;
-  doc.fee = doc.fee ?? doc.fees ?? 0;
+  doc.availability ??= 'Available';
+  doc.patients ??= '';
+  doc.rating ??= 0;
+  doc.fee ??= doc.fees ?? doc.consultationFee ?? 0;
+
+  delete doc.password;
 
   return doc;
 }
 
-// to create a Doctor
+const isValidDoctorId = (id) => mongoose.isValidObjectId(id);
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Create doctor
+
 export const createDoctorController = async (req, res) => {
   try {
     const body = req.body || {};
+    const secret = process.env.JWT_SECRET;
 
-    if (!body.email || !body.password || !body.name) {
+    if (!secret) {
+      console.error('JWT_SECRET is not configured.');
+      removeTempFile(req.file?.path);
+
+      return res.status(500).json({
+        success: false,
+        message: 'Server misconfigured.',
+      });
+    }
+
+    if (
+      typeof body.email !== 'string' ||
+      !body.email.trim() ||
+      typeof body.password !== 'string' ||
+      !body.password ||
+      typeof body.name !== 'string' ||
+      !body.name.trim()
+    ) {
+      removeTempFile(req.file?.path);
+
       return res.status(400).json({
         success: false,
         message: 'Name, email and password are required.',
@@ -78,23 +153,82 @@ export const createDoctorController = async (req, res) => {
 
     const normalizedEmail = body.email.trim().toLowerCase();
 
+    if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) {
+      removeTempFile(req.file?.path);
+
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a valid email address.',
+      });
+    }
+
+    if (body.password.length < 8) {
+      removeTempFile(req.file?.path);
+
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 8 characters long.',
+      });
+    }
+
     const existingDoctor = await doctorModel.findOne({
       email: normalizedEmail,
     });
 
     if (existingDoctor) {
-      // If an image was uploaded before the duplicate email check fails, clean it up!
-      if (req.file?.path) {
-        try {
-          fs.unlinkSync(req.file.path);
-        } catch (err) {
-          console.error('Failed to delete local temp file:', err);
-        }
-      }
+      removeTempFile(req.file?.path);
+
+      return res.status(409).json({
+        success: false,
+        message: 'Email already exists.',
+      });
+    }
+
+    const fee =
+      body.fee === undefined || body.fee === '' ? 0 : Number(body.fee);
+
+    const rating =
+      body.rating === undefined || body.rating === '' ? 0 : Number(body.rating);
+
+    if (!Number.isFinite(fee) || fee < 0) {
+      removeTempFile(req.file?.path);
 
       return res.status(400).json({
         success: false,
-        message: 'Email already exists.',
+        message: 'Fee must be a valid non-negative number.',
+      });
+    }
+
+    if (!Number.isFinite(rating) || rating < 0 || rating > 5) {
+      removeTempFile(req.file?.path);
+
+      return res.status(400).json({
+        success: false,
+        message: 'Rating must be between 0 and 5.',
+      });
+    }
+
+    const availability = body.availability || 'Available';
+
+    if (!['Available', 'Unavailable'].includes(availability)) {
+      removeTempFile(req.file?.path);
+
+      return res.status(400).json({
+        success: false,
+        message: 'Availability must be Available or Unavailable.',
+      });
+    }
+
+    let schedule;
+
+    try {
+      schedule = parseScheduleInput(body.schedule);
+    } catch (error) {
+      removeTempFile(req.file?.path);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message,
       });
     }
 
@@ -107,87 +241,77 @@ export const createDoctorController = async (req, res) => {
           req.file.path,
           'curelife/doctors',
         );
+
         imageUrl = uploaded?.secure_url || uploaded?.url || imageUrl;
+
         imagePublicId =
           uploaded?.public_id || uploaded?.publicId || imagePublicId;
-      } finally {
-        // FIXED: Ensure temp file cleanup always runs safely inside a try/finally block
-        if (req.file?.path && fs.existsSync(req.file.path)) {
-          try {
-            fs.unlinkSync(req.file.path);
-          } catch (unlinkError) {
-            console.error('Failed to delete local temp file:', unlinkError);
-          }
+
+        if (!imageUrl) {
+          throw new Error('Cloudinary did not return an image URL.');
         }
+      } finally {
+        removeTempFile(req.file.path);
       }
     }
 
-    const schedule = parseScheduleInput(body.schedule);
-
     const hashedPassword = await bcrypt.hash(body.password, 10);
 
-    const doc = new doctorModel({
+    const doctor = new doctorModel({
       email: normalizedEmail,
       password: hashedPassword,
-      name: body.name,
+      name: body.name.trim(),
       specialization: body.specialization || '',
       imageUrl,
       imagePublicId,
-      availability: body.availability || 'Available',
+      availability,
       experience: body.experience || '',
       qualifications: body.qualifications || '',
       location: body.location || '',
       about: body.about || '',
-      fee: body.fee !== undefined ? Number(body.fee) : 0,
+      fee,
       schedule,
       success: body.success || '',
       patients: body.patients || '',
-      rating: body.rating !== undefined ? Number(body.rating) : 0,
+      rating,
     });
 
-    await doc.save();
-
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      console.warn('JWT SECRET is not defined');
-      return res.status(500).json({
-        success: false,
-        message: 'Server Misconfigured',
-      });
-    }
+    await doctor.save();
 
     const token = JWT.sign(
       {
-        id: doc._id.toString(),
-        email: doc.email,
+        id: doctor._id.toString(),
+        email: doctor.email,
         role: 'doctor',
       },
       secret,
       { expiresIn: '7d' },
     );
 
-    const out = normalizeDocForClient(doc.toObject());
-    delete out.password;
-
-    return res.status(200).json({
+    return res.status(201).json({
       success: true,
-      data: out,
+      message: 'Doctor created successfully.',
+      data: normalizeDocForClient(doctor.toObject()),
       token,
     });
-  } catch (err) {
-    // Clean up temp file if an unhandled exception occurred mid-execution
-    if (req.file?.path && fs.existsSync(req.file.path)) {
-      try {
-        fs.unlinkSync(req.file.path);
-      } catch (unlinkError) {
-        console.error(
-          'Failed to delete local temp file on error:',
-          unlinkError,
-        );
-      }
+  } catch (error) {
+    removeTempFile(req.file?.path);
+    console.error('Error in createDoctorController:', error);
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email already exists.',
+      });
     }
 
-    console.error('Error in createDoctorController:', err);
+    if (error.name === 'ValidationError' || error.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: 'Internal server error.',
@@ -195,68 +319,555 @@ export const createDoctorController = async (req, res) => {
   }
 };
 
-// to login Doctor
+// Get doctors
+
+export const getDoctorsController = async (req, res) => {
+  try {
+    const { q = '', limit: limitRaw = 200, page: pageRaw = 1 } = req.query;
+
+    const limit = Math.min(
+      500,
+      Math.max(1, Number.parseInt(limitRaw, 10) || 200),
+    );
+
+    const page = Math.max(1, Number.parseInt(pageRaw, 10) || 1);
+
+    const skip = (page - 1) * limit;
+    const match = {};
+
+    if (typeof q === 'string' && q.trim()) {
+      const search = new RegExp(escapeRegex(q.trim()), 'i');
+
+      match.$or = [
+        { name: search },
+        { specialization: search },
+        { speciality: search },
+        { email: search },
+      ];
+    }
+
+    const [doctors, total] = await Promise.all([
+      doctorModel.aggregate([
+        { $match: match },
+        {
+          $lookup: {
+            from: 'appointments',
+            localField: '_id',
+            foreignField: 'doctorId',
+            as: 'appointments',
+          },
+        },
+        {
+          $addFields: {
+            appointmentsTotal: {
+              $size: '$appointments',
+            },
+
+            appointmentsCompleted: {
+              $size: {
+                $filter: {
+                  input: '$appointments',
+                  as: 'appointment',
+                  cond: {
+                    $eq: ['$$appointment.status', 'Completed'],
+                  },
+                },
+              },
+            },
+
+            appointmentsCanceled: {
+              $size: {
+                $filter: {
+                  input: '$appointments',
+                  as: 'appointment',
+                  cond: {
+                    $in: ['$$appointment.status', ['Canceled', 'Cancelled']],
+                  },
+                },
+              },
+            },
+
+            earnings: {
+              $sum: {
+                $map: {
+                  input: {
+                    $filter: {
+                      input: '$appointments',
+                      as: 'appointment',
+                      cond: {
+                        $eq: ['$$appointment.status', 'Completed'],
+                      },
+                    },
+                  },
+                  as: 'appointment',
+                  in: {
+                    $ifNull: ['$$appointment.fees', '$$appointment.fee'],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          $project: {
+            appointments: 0,
+            password: 0,
+          },
+        },
+        { $sort: { name: 1 } },
+        { $skip: skip },
+        { $limit: limit },
+      ]),
+
+      doctorModel.countDocuments(match),
+    ]);
+
+    const normalized = doctors.map((doctor) => {
+      const data = normalizeDocForClient(doctor);
+
+      return {
+        ...data,
+        id: doctor._id,
+        specialization: doctor.specialization || doctor.speciality || '',
+        fee: doctor.fee ?? doctor.fees ?? doctor.consultationFee ?? 0,
+        imageUrl: doctor.imageUrl || doctor.image || doctor.avatar || null,
+        appointmentsTotal: doctor.appointmentsTotal || 0,
+        appointmentsCompleted: doctor.appointmentsCompleted || 0,
+        appointmentsCanceled: doctor.appointmentsCanceled || 0,
+        earnings: doctor.earnings || 0,
+        raw: data,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: normalized,
+      doctors: normalized,
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error('Error in getDoctorsController:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Server error.',
+    });
+  }
+};
+
+// Get doctor by ID
+
+export const getDoctorByIdController = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!isValidDoctorId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid doctor ID.',
+      });
+    }
+
+    const doctor = await doctorModel.findById(id).select('-password').lean();
+
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: 'Doctor not found.',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Doctor fetched successfully.',
+      data: normalizeDocForClient(doctor),
+    });
+  } catch (error) {
+    console.error('Error in getDoctorByIdController:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Server error.',
+    });
+  }
+};
+
+// Update doctor
+
+export const updateDoctorController = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const body = req.body || {};
+
+    if (!isValidDoctorId(id)) {
+      removeTempFile(req.file?.path);
+
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid doctor ID.',
+      });
+    }
+
+    // Doctors can update only their own profiles.
+    // Admin updates should use a separate admin-protected route.
+    if (!req.doctor || String(req.doctor._id || req.doctor.id) !== String(id)) {
+      removeTempFile(req.file?.path);
+
+      return res.status(403).json({
+        success: false,
+        message: 'Not authorized to update this doctor.',
+      });
+    }
+
+    const existing = await doctorModel.findById(id).select('+password');
+
+    if (!existing) {
+      removeTempFile(req.file?.path);
+
+      return res.status(404).json({
+        success: false,
+        message: 'Doctor not found.',
+      });
+    }
+
+    if (req.file?.path) {
+      let uploaded;
+
+      try {
+        uploaded = await uploadToCloudinary(req.file.path, 'curelife/doctors');
+      } finally {
+        removeTempFile(req.file.path);
+      }
+
+      if (uploaded) {
+        const previousPublicId = existing.imagePublicId;
+
+        existing.imageUrl =
+          uploaded.secure_url || uploaded.url || existing.imageUrl;
+
+        existing.imagePublicId =
+          uploaded.public_id || uploaded.publicId || existing.imagePublicId;
+
+        if (previousPublicId && previousPublicId !== existing.imagePublicId) {
+          deleteFromCloudinary(previousPublicId).catch((error) =>
+            console.warn(
+              'Cloudinary old-image cleanup warning:',
+              error.message || error,
+            ),
+          );
+        }
+      }
+    } else if (typeof body.imageUrl === 'string') {
+      existing.imageUrl = body.imageUrl.trim() || null;
+    }
+
+    if (body.schedule !== undefined) {
+      try {
+        existing.schedule = parseScheduleInput(body.schedule);
+      } catch (error) {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+    }
+
+    const updatableFields = [
+      'name',
+      'specialization',
+      'experience',
+      'qualifications',
+      'location',
+      'about',
+      'success',
+      'patients',
+    ];
+
+    for (const field of updatableFields) {
+      if (body[field] !== undefined) {
+        existing[field] = body[field];
+      }
+    }
+
+    if (body.fee !== undefined) {
+      const fee = Number(body.fee);
+
+      if (!Number.isFinite(fee) || fee < 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Fee must be a non-negative number.',
+        });
+      }
+
+      existing.fee = fee;
+    }
+
+    if (body.rating !== undefined) {
+      const rating = Number(body.rating);
+
+      if (!Number.isFinite(rating) || rating < 0 || rating > 5) {
+        return res.status(400).json({
+          success: false,
+          message: 'Rating must be between 0 and 5.',
+        });
+      }
+
+      existing.rating = rating;
+    }
+
+    if (body.availability !== undefined) {
+      if (!['Available', 'Unavailable'].includes(body.availability)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid availability status.',
+        });
+      }
+
+      existing.availability = body.availability;
+    }
+
+    if (body.email !== undefined) {
+      if (
+        typeof body.email !== 'string' ||
+        !/^\S+@\S+\.\S+$/.test(body.email.trim())
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please provide a valid email address.',
+        });
+      }
+
+      const normalizedEmail = body.email.trim().toLowerCase();
+
+      const otherDoctor = await doctorModel.findOne({
+        email: normalizedEmail,
+        _id: { $ne: id },
+      });
+
+      if (otherDoctor) {
+        return res.status(409).json({
+          success: false,
+          message: 'Email already in use.',
+        });
+      }
+
+      existing.email = normalizedEmail;
+    }
+
+    if (body.password) {
+      if (typeof body.password !== 'string' || body.password.length < 8) {
+        return res.status(400).json({
+          success: false,
+          message: 'Password must be at least 8 characters long.',
+        });
+      }
+
+      existing.password = await bcrypt.hash(body.password, 10);
+    }
+
+    await existing.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Doctor details updated successfully.',
+      data: normalizeDocForClient(existing.toObject()),
+    });
+  } catch (error) {
+    console.error('Error in updateDoctorController:', error);
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email already in use.',
+      });
+    }
+
+    if (error.name === 'ValidationError' || error.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: 'Server error.',
+    });
+  }
+};
+
+// Delete doctor
+
+export const deleteDoctorController = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!isValidDoctorId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid doctor ID.',
+      });
+    }
+
+    const doctor = await doctorModel.findById(id);
+
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: 'Doctor not found.',
+      });
+    }
+
+    // IMPORTANT: Protect this route with admin authorization middleware.
+    if (doctor.imagePublicId) {
+      try {
+        await deleteFromCloudinary(doctor.imagePublicId);
+      } catch (error) {
+        console.warn(
+          'Cloudinary image deletion warning:',
+          error.message || error,
+        );
+      }
+    }
+
+    await doctorModel.findByIdAndDelete(id);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Doctor deleted successfully.',
+    });
+  } catch (error) {
+    console.error('Error in deleteDoctorController:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Server error.',
+    });
+  }
+};
+
+// Toggle availability
+
+export const toggleAvailabity = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!isValidDoctorId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid doctor ID.',
+      });
+    }
+
+    if (!req.doctor || String(req.doctor._id || req.doctor.id) !== String(id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Not authorized to update this doctor.',
+      });
+    }
+
+    const doctor = await doctorModel.findById(id);
+
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: 'Doctor not found.',
+      });
+    }
+
+    doctor.availability =
+      doctor.availability === 'Available' ? 'Unavailable' : 'Available';
+
+    await doctor.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Availability updated successfully.',
+      data: normalizeDocForClient(doctor.toObject()),
+    });
+  } catch (error) {
+    console.error('Error in toggleAvailabity:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Server error.',
+    });
+  }
+};
+
+// Doctor login
+
 export const doctorLoginController = async (req, res) => {
   try {
     const { email, password } = req.body || {};
-    if (!email || !password) {
+
+    if (
+      typeof email !== 'string' ||
+      !email.trim() ||
+      typeof password !== 'string' ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
-        message: 'Email and Password are required.',
-      });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-
-    const doc = await doctorModel
-      .findOne({ email: normalizedEmail })
-      .select('+password');
-
-    if (!doc) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid credentials',
-      });
-    }
-
-    const isPassTrue = await bcrypt.compare(password, doc.password);
-
-    if (!isPassTrue) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid credentials',
+        message: 'Email and password are required.',
       });
     }
 
     const secret = process.env.JWT_SECRET;
+
     if (!secret) {
-      console.warn('JWT SECRET is not defined');
+      console.error('JWT_SECRET is not configured.');
+
       return res.status(500).json({
         success: false,
-        message: 'Server Misconfigured',
+        message: 'Server misconfigured.',
+      });
+    }
+
+    const doctor = await doctorModel
+      .findOne({ email: email.trim().toLowerCase() })
+      .select('+password');
+
+    if (!doctor) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials.',
+      });
+    }
+
+    const passwordMatches = await bcrypt.compare(password, doctor.password);
+
+    if (!passwordMatches) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials.',
       });
     }
 
     const token = JWT.sign(
       {
-        id: doc._id.toString(),
-        email: doc.email,
+        id: doctor._id.toString(),
+        email: doctor.email,
         role: 'doctor',
       },
       secret,
       { expiresIn: '7d' },
     );
 
-    const out = normalizeDocForClient(doc.toObject());
-    delete out.password;
-
-    return res.status(201).json({
+    return res.status(200).json({
       success: true,
+      message: 'Doctor login successful.',
       token,
-      data: out,
+      data: normalizeDocForClient(doctor.toObject()),
     });
-  } catch (err) {
-    console.error('Error in doctorLoginController:', err);
+  } catch (error) {
+    console.error('Error in doctorLoginController:', error);
+
     return res.status(500).json({
       success: false,
       message: 'Internal server error.',
