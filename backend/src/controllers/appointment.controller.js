@@ -236,7 +236,7 @@ export const createAppointmentController = async (req, res) => {
       age !== undefined &&
       age !== null &&
       age !== '' &&
-      (!Number.isFinite(Number(age)) || Number(age) < 0 || Number(age) > 130)
+      (!Number.isFinite(Number(age)) || Number(age) < 0 || Number(age) > 120)
     ) {
       return res.status(400).json({
         success: false,
@@ -569,7 +569,7 @@ export const confirmPaymentController = async (req, res) => {
 
 export const updateAppointementController = async (req, res) => {
   try {
-    const { id } = req.body || {};
+    const { id } = req.params;
 
     if (!id || !mongoose.isValidObjectId(id)) {
       return res.status(400).json({
@@ -689,7 +689,7 @@ export const updateAppointementController = async (req, res) => {
 
 export const cancelAppointmentController = async (req, res) => {
   try {
-    const { id } = req.body || {};
+    const { id } = req.params;
 
     if (!id || !mongoose.isValidObjectId(id)) {
       return res.status(400).json({
