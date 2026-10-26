@@ -1,8 +1,11 @@
+import { Routes, Route } from 'react-router-dom';
+import Hero from './pages/Hero';
+
 const App = () => {
   return (
-    <div>
-      <h1 class="text-3xl font-bold underline">Hello world!</h1>
-    </div>
+    <Routes>
+      <Route path="/" element={<Hero />} />
+    </Routes>
   );
 };
 
