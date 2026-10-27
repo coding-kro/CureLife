@@ -2,6 +2,7 @@ import { Routes, Route, Link, Navigate } from 'react-router-dom';
 import { useUser } from '@clerk/react';
 
 import Hero from './pages/Hero';
+import Home from './pages/Home';
 
 function RequiredAuth({ children }) {
   const { isLoaded, isSignedIn } = useUser();
@@ -48,8 +49,17 @@ const App = () => {
       <Route
         path="/"
         element={
+          // <RequiredAuth>
+          <Hero role="admin" />
+          // </RequiredAuth>
+        }
+      />
+
+      <Route
+        path="/h"
+        element={
           <RequiredAuth>
-            <Hero role="admin" />
+            <Home />
           </RequiredAuth>
         }
       />
