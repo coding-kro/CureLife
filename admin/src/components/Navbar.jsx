@@ -5,253 +5,347 @@ import {
   useRef,
   useState,
 } from 'react';
+
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+
 import { navbarStyles as ns } from '../assets/dummyStyles';
 import logoImg from '../assets/logo.png';
+
 import {
   Calendar,
   Grid,
   Home,
   List,
+  Menu,
   PlusSquare,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
-import { useAuth, useClerk, useUser } from '@clerk/react';
+
+import { useClerk, useUser } from '@clerk/react';
+
+const NAV_ITEMS = [
+  { to: '/h', label: 'Dashboard', icon: Home },
+  { to: '/add', label: 'Add Doctor', icon: UserPlus },
+  { to: '/list', label: 'List Doctors', icon: Users },
+  { to: '/appointments', label: 'Appointments', icon: Calendar },
+  { to: '/service-dashboard', label: 'Service Dashboard', icon: Grid },
+  { to: '/add-service', label: 'Add Service', icon: PlusSquare },
+  { to: '/list-service', label: 'List Services', icon: List },
+  {
+    to: '/service-appointments',
+    label: 'Service Appointments',
+    icon: Calendar,
+  },
+];
+
+const INDICATOR_STYLE = {
+  position: 'absolute',
+  left: 0,
+  bottom: 0,
+  height: '2px',
+  width: '0px',
+  opacity: 0,
+  transform: 'translateX(0)',
+  borderRadius: '9999px',
+  backgroundColor: 'currentColor',
+  pointerEvents: 'none',
+  transition: 'transform 220ms ease, width 220ms ease, opacity 150ms ease',
+  zIndex: 5,
+};
 
 const Navbar = () => {
   const [open, setOpen] = useState(false);
+  const [authAction, setAuthAction] = useState(null);
+
   const navInnerRef = useRef(null);
   const indicatorRef = useRef(null);
+
   const location = useLocation();
   const navigate = useNavigate();
 
-  // clerk
-  const clerk = useClerk?.();
-  const { getToken, isLoaded: authLoaded } = useAuth();
-  const { isSignedIn, user, isLoaded: userLoaded } = useUser();
+  const clerk = useClerk();
+  const { isLoaded: userLoaded, isSignedIn } = useUser();
 
-  // sliding active indicator
+  // Move the sliding indicator to the active navigation item.
   const moveIndicator = useCallback(() => {
     const container = navInnerRef.current;
-    const ind = indicatorRef.current;
-    if (!container || !ind) return;
+    const indicator = indicatorRef.current;
 
-    const active = container.querySelector('.nav-item.active');
-    if (!active) {
-      ind.style.opacity = '0';
+    if (!container || !indicator) return;
+
+    const activeItem = container.querySelector('.nav-item.active');
+
+    if (!activeItem) {
+      indicator.style.opacity = '0';
       return;
     }
 
     const containerRect = container.getBoundingClientRect();
-    const activeRect = active.getBoundingClientRect();
+    const activeRect = activeItem.getBoundingClientRect();
 
     const left = activeRect.left - containerRect.left + container.scrollLeft;
-    const width = activeRect.width;
 
-    ind.style.transform = `translateX(${left}px)`;
-    ind.style.width = `${width}px`;
-    ind.style.opacity = '1';
+    indicator.style.transform = `translateX(${left}px)`;
+    indicator.style.width = `${activeRect.width}px`;
+    indicator.style.opacity = '1';
   }, []);
 
-  // it will be moving in 0.12 seconds
+  // Recalculate the indicator when the route changes.
   useLayoutEffect(() => {
     moveIndicator();
-    const t = setTimeout(() => {
-      moveIndicator();
-    }, 120);
-    return () => clearTimeout(t);
+
+    const timeoutId = window.setTimeout(moveIndicator, 120);
+
+    return () => window.clearTimeout(timeoutId);
   }, [location.pathname, moveIndicator]);
 
-  // it will help in scroling on x-axis
+  // Keep the indicator aligned during scrolling, resizing and layout changes.
   useEffect(() => {
     const container = navInnerRef.current;
+
     if (!container) return;
 
-    const onScroll = () => {
-      moveIndicator();
-    };
-    container.addEventListener('scroll', onScroll, { passive: true });
+    const handleScroll = () => moveIndicator();
 
-    const ro = new ResizeObserver(() => {
-      moveIndicator();
+    container.addEventListener('scroll', handleScroll, {
+      passive: true,
     });
-    ro.observe(container);
-    if (container.parentElement) ro.observe(container.parentElement);
+
+    let resizeObserver;
+
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(moveIndicator);
+      resizeObserver.observe(container);
+
+      if (container.parentElement) {
+        resizeObserver.observe(container.parentElement);
+      }
+    }
 
     window.addEventListener('resize', moveIndicator);
 
     moveIndicator();
 
     return () => {
-      container.removeEventListener('scroll', onScroll);
-      ro.disconnect();
+      container.removeEventListener('scroll', handleScroll);
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', moveIndicator);
     };
   }, [moveIndicator]);
 
-  // it will toggle the mobile menu ie:close when we click on escape key
+  // Close the mobile menu after navigation.
   useEffect(() => {
-    const onKey = (e) => {
-      if (e.key === 'Escape' && open) setOpen(false);
+    setOpen(false);
+  }, [location.pathname]);
+
+  // Close the mobile menu when Escape is pressed.
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [open]);
 
-  // when user signed in , fetch a token and save it in localstorage
-  useEffect(() => {
-    let mounted = true;
-    const storeToken = async () => {
-      if (!authLoaded || !userLoaded) return;
-      if (!isSignedIn) {
-        try {
-          localStorage.removeItem('clerk_token');
-        } catch (err) {
-          //ignore any error
-        }
-        return;
-      }
-      try {
-        if (getToken) {
-          const token = await getToken();
-          if (!mounted) return;
-          if (token) {
-            try {
-              localStorage.setItem('clerk_token', token);
-            } catch (err) {
-              console.warn('Failed to write clerk token in localstorage', err);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('Could not retrieve Clerk token', err);
-      }
-    };
-    storeToken();
-    return () => {
-      mounted = false;
-    };
-  }, [isSignedIn, authLoaded, userLoaded, getToken]);
+  // Open Clerk's sign-in interface.
+  const handleOpenSignIn = async () => {
+    if (authAction || !userLoaded) return;
 
-  // to open clerk login box
-  const handleOpenSignIn = () => {
-    if (!clerk || !clerk.openSignIn) {
-      console.warn('Clerk is not available');
+    if (typeof clerk.openSignIn !== 'function') {
+      console.error(
+        'Clerk sign-in is unavailable. Check your ClerkProvider configuration and SDK version.',
+      );
       return;
     }
-    clerk.openSignIn();
-    navigate('/h');
+
+    setAuthAction('sign-in');
+
+    try {
+      await clerk.openSignIn();
+    } catch (error) {
+      console.error('Unable to open Clerk sign-in:', error);
+    } finally {
+      setAuthAction(null);
+    }
   };
 
-  // to signout
+  // Sign out and return to the application's home route.
   const handleSignOut = async () => {
-    if (!clerk || !clerk.signOut) {
-      console.warn('Clerk is not available');
-      return;
-    }
+    if (authAction || !userLoaded) return;
+
+    setAuthAction('sign-out');
+
     try {
       await clerk.signOut();
-    } catch (err) {
-      console.error('Sign out failed', err);
+      setOpen(false);
+      navigate('/', { replace: true });
+    } catch (error) {
+      console.error('Sign out failed:', error);
     } finally {
-      try {
-        localStorage.removeItem('clerk_token');
-      } catch (err) {
-        // ignore
-      }
+      setAuthAction(null);
     }
+  };
+
+  const renderAuthButton = (mobile = false) => {
+    if (!userLoaded) {
+      return (
+        <button
+          type="button"
+          disabled
+          className={mobile ? ns.mobileLoginButton : ns.loginButton}
+        >
+          Loading...
+        </button>
+      );
+    }
+
+    if (isSignedIn) {
+      return (
+        <button
+          type="button"
+          onClick={handleSignOut}
+          disabled={Boolean(authAction)}
+          aria-label="Sign out of CureLife admin"
+          className={
+            mobile
+              ? ns.mobileSignOutButton
+              : `${ns.signOutButton} ${ns.cursorPointer}`
+          }
+        >
+          {authAction === 'sign-out' ? 'Signing Out...' : 'Sign Out'}
+        </button>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={handleOpenSignIn}
+        disabled={Boolean(authAction)}
+        aria-label="Sign in to CureLife admin"
+        className={
+          mobile
+            ? `${ns.mobileLoginButton} ${ns.cursorPointer}`
+            : `${ns.loginButton} ${ns.cursorPointer}`
+        }
+      >
+        {authAction === 'sign-in' ? 'Opening...' : 'Login'}
+      </button>
+    );
   };
 
   return (
     <header className={ns.header}>
-      <nav className={ns.navContainer}>
+      <nav className={ns.navContainer} aria-label="Main navigation">
         <div className={ns.flexContainer}>
+          {/* Logo */}
           <div className={ns.logoContainer}>
-            <img src={logoImg} alt="logo" className={ns.logoImage} />
+            <Link
+              to="/"
+              className="flex items-center"
+              aria-label="CureLife home"
+            >
+              <img src={logoImg} alt="CureLife logo" className={ns.logoImage} />
 
-            <Link to="/">
-              <div className={ns.logoLink}>CureLife</div>
-              <div className={ns.logoSubtext}>HealthCare Solutions</div>
+              <div>
+                <div className={ns.logoLink}>CureLife</div>
+                <div className={ns.logoSubtext}>HealthCare Solutions</div>
+              </div>
             </Link>
           </div>
-          {/*  center navigation */}
+
+          {/* Desktop navigation */}
           <div className={ns.centerNavContainer}>
             <div className={ns.glowEffect}>
-              <div className={ns.centerNavInner}>
+              <div
+                className={ns.centerNavInner}
+                style={{ position: 'relative' }}
+              >
                 <div
                   ref={navInnerRef}
                   tabIndex={0}
                   className={ns.centerNavScrollContainer}
                   style={{
                     WebkitOverflowScrolling: 'touch',
+                    position: 'relative',
                   }}
                 >
-                  <CenterNavItem
-                    to="/h"
-                    label="Dashboard"
-                    icon={<Home size={16} />}
-                  />
-                  <CenterNavItem
-                    to="/add"
-                    label="Add Doctor"
-                    icon={<UserPlus size={16} />}
-                  />
-                  <CenterNavItem
-                    to="/list"
-                    label="List Doctors"
-                    icon={<Users size={16} />}
-                  />
-                  <CenterNavItem
-                    to="/appointments"
-                    label="Appointments"
-                    icon={<Calendar size={16} />}
-                  />
-                  <CenterNavItem
-                    to="/service-dashboard"
-                    label="Service Dashboard"
-                    icon={<Grid size={16} />}
-                  />
-                  <CenterNavItem
-                    to="/add-service"
-                    label="Add Service"
-                    icon={<PlusSquare size={16} />}
-                  />
-                  <CenterNavItem
-                    to="/list-service"
-                    label="List Services"
-                    icon={<List size={16} />}
-                  />
-                  <CenterNavItem
-                    to="/service-appointments"
-                    label="Service Appointments"
-                    icon={<Calendar size={16} />}
+                  {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+                    <CenterNavItem
+                      key={to}
+                      to={to}
+                      label={label}
+                      icon={<Icon size={16} />}
+                    />
+                  ))}
+
+                  <div
+                    ref={indicatorRef}
+                    aria-hidden="true"
+                    style={INDICATOR_STYLE}
                   />
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right Side */}
+          {/* Desktop authentication and mobile menu toggle */}
           <div className={ns.rightContainer}>
-            {/* Auth */}
-            {isSignedIn ? (
-              <button
-                onClick={handleSignOut}
-                className={`${ns.signOutButton} ${ns.cursorPointer}`}
-              >
-                Sign Out
-              </button>
-            ) : (
-              <div className="hidden lg:flex items-center gap-2">
-                <button
-                  onClick={handleOpenSignIn}
-                  className={ns.loginButton + ' ' + ns.cursorPointer}
-                >
-                  Login
-                </button>
-              </div>
-            )}
+            <div className="hidden lg:flex items-center gap-2">
+              {renderAuthButton()}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setOpen((previous) => !previous)}
+              className={ns.mobileMenuButton}
+              aria-label={
+                open ? 'Close navigation menu' : 'Open navigation menu'
+              }
+              aria-expanded={open}
+              aria-controls="mobile-menu"
+            >
+              {open ? <X size={18} /> : <Menu size={18} />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile overlay */}
+        {open && (
+          <button
+            type="button"
+            className={ns.mobileOverlay}
+            onClick={() => setOpen(false)}
+            aria-label="Close navigation menu"
+          />
+        )}
+
+        {/* Mobile navigation */}
+        <div id="mobile-menu" className={ns.mobileMenuContainer} hidden={!open}>
+          <div className={ns.mobileMenuInner}>
+            {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+              <MobileItem
+                key={to}
+                to={to}
+                label={label}
+                icon={<Icon size={16} />}
+                onClick={() => setOpen(false)}
+              />
+            ))}
+
+            <div className={ns.mobileAuthContainer}>
+              {renderAuthButton(true)}
+            </div>
           </div>
         </div>
       </nav>
@@ -261,6 +355,7 @@ const Navbar = () => {
 
 export default Navbar;
 
+// Desktop navigation item.
 function CenterNavItem({ to, icon, label }) {
   return (
     <NavLink
@@ -274,6 +369,25 @@ function CenterNavItem({ to, icon, label }) {
     >
       <span>{icon}</span>
       <span className="font-medium">{label}</span>
+    </NavLink>
+  );
+}
+
+// Mobile navigation item.
+function MobileItem({ to, icon, label, onClick }) {
+  return (
+    <NavLink
+      to={to}
+      end
+      onClick={onClick}
+      className={({ isActive }) =>
+        `${ns.mobileItemBase} ${
+          isActive ? ns.mobileItemActive : ns.mobileItemInactive
+        }`
+      }
+    >
+      {icon}
+      <span className="font-medium text-sm">{label}</span>
     </NavLink>
   );
 }
