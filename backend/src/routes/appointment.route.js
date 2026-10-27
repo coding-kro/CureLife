@@ -13,7 +13,7 @@ import {
   updateAppointementController,
 } from '../controllers/appointment.controller.js';
 
-import { requireClerkAuth } from '../middleware/auth.middleware.js';
+import { requireClerkAuth } from '../middlewares/auth.middleware.js';
 
 export const appointmentRouter = Router();
 

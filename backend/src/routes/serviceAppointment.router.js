@@ -12,7 +12,7 @@ import {
   updateServiceAppointmentController,
 } from '../controllers/serviceAppointment.controller.js';
 
-import { requireClerkAuth } from '../middleware/auth.middleware.js';
+import { requireClerkAuth } from '../middlewares/auth.middleware.js';
 
 export const serviceAppointmentRouter = Router();
 
@@ -62,7 +62,6 @@ serviceAppointmentRouter.put(
   requireClerkAuth,
   updateServiceAppointmentController,
 );
-
 
 serviceAppointmentRouter.get(
   '/:id',
