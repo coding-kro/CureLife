@@ -1,32 +1,89 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useAuth } from '@clerk/react';
+
 import { dashboardStyles as s } from '../assets/dummyStyles';
+
 import {
   BadgeIndianRupee,
   CalendarRange,
   CheckCircle,
+  Search,
   UserRoundCheck,
   Users,
   XCircle,
 } from 'lucide-react';
 
-const API_BASE = 'http://localhost:3000';
+// Supports VITE_API_URL with or without the /api suffix.
+const configuredApiUrl =
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  'http://localhost:3000';
+
+const API_BASE = configuredApiUrl.replace(/\/+$/, '').replace(/\/api$/i, '');
+
+const DOCTORS_API = `${API_BASE}/api/doctors`;
 const PATIENT_COUNT_API = `${API_BASE}/api/appointments/patients/count`;
 
-// helper function
-// this function will return a finite number
-const safeNumber = (v, fallback = 0) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
+const INITIAL_COUNT = 8;
+
+// Safely convert values into finite numbers.
+const safeNumber = (value, fallback = 0) => {
+  if (value === null || value === undefined || value === '') {
+    return fallback;
+  }
+
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
 };
 
-// details of doctor
-function normalizeDoctor(doc) {
-  const id = doc._id || doc.id || String(Math.random()).slice(2);
+// Format amounts consistently.
+const formatCurrency = (value) =>
+  `₹ ${safeNumber(value).toLocaleString('en-IN', {
+    maximumFractionDigits: 2,
+  })}`;
+
+// Extract a useful error message from API responses.
+async function getResponseError(response) {
+  const body = await response.json().catch(() => ({}));
+
+  return (
+    body?.message ||
+    body?.error ||
+    `Request failed with status ${response.status}`
+  );
+}
+
+// Extract doctors from common API response formats.
+function extractDoctors(body) {
+  if (Array.isArray(body)) return body;
+  if (!body || typeof body !== 'object') return [];
+
+  const candidates = [
+    body.doctors,
+    body.data?.doctors,
+    body.data?.items,
+    body.data,
+    body.items,
+    body.results,
+  ];
+
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate)) return candidate;
+  }
+
+  return [];
+}
+
+// Normalize doctor data without inventing IDs or earnings.
+function normalizeDoctor(doc, index) {
+  const id = String(doc._id || doc.id || `doctor-${index}`);
+
   const name =
     doc.name ||
     doc.fullName ||
     `${doc.firstName || ''} ${doc.lastName || ''}`.trim() ||
-    'Unknown';
+    'Unknown Doctor';
+
   const specialization =
     doc.specialization ||
     doc.speciality ||
@@ -34,42 +91,42 @@ function normalizeDoctor(doc) {
       ? doc.specializations.join(', ')
       : '') ||
     'General';
+
   const fee = safeNumber(
-    doc.fee ?? doc.fees ?? doc.consultationFee ?? doc.consultation_fee ?? 0,
-    0,
+    doc.fee ?? doc.fees ?? doc.consultationFee ?? doc.consultation_fee,
   );
+
+  const rawImage = doc.imageUrl || doc.image || doc.avatar;
+
   const image =
-    doc.imageUrl ||
-    doc.image ||
-    doc.avatar ||
-    `https://i.pravatar.cc/150?u=${id}`;
+    (typeof rawImage === 'string' && rawImage.trim()) ||
+    (typeof rawImage?.url === 'string' && rawImage.url.trim()) ||
+    `https://i.pravatar.cc/150?u=${encodeURIComponent(id)}`;
 
   const appointments = {
-    total:
-      doc.appointments?.total ??
-      doc.totalAppointments ??
-      doc.appointmentsTotal ??
-      0,
-    completed:
+    total: safeNumber(
+      doc.appointments?.total ?? doc.totalAppointments ?? doc.appointmentsTotal,
+    ),
+    completed: safeNumber(
       doc.appointments?.completed ??
-      doc.completedAppointments ??
-      doc.appointmentsCompleted ??
-      0,
-    canceled:
+        doc.completedAppointments ??
+        doc.appointmentsCompleted,
+    ),
+    canceled: safeNumber(
       doc.appointments?.canceled ??
-      doc.canceledAppointments ??
-      doc.appointmentsCanceled ??
-      0,
+        doc.canceledAppointments ??
+        doc.appointmentsCanceled,
+    ),
   };
 
-  let earnings = null;
-  if (doc.earnings !== undefined && doc.earnings !== null)
-    earnings = safeNumber(doc.earnings, 0);
-  else if (doc.revenue !== undefined && doc.revenue !== null)
-    earnings = safeNumber(doc.revenue, 0);
-  else if (appointments.completed && fee)
-    earnings = fee * safeNumber(appointments.completed, 0);
-  else earnings = 0;
+  // Use reported earnings only. Do not assume every completed
+  // appointment has been paid or that the current fee was charged.
+  const reportedEarnings = doc.earnings ?? doc.revenue;
+
+  const earnings =
+    reportedEarnings !== null && reportedEarnings !== undefined
+      ? safeNumber(reportedEarnings)
+      : null;
 
   return {
     id,
@@ -79,141 +136,219 @@ function normalizeDoctor(doc) {
     image,
     appointments,
     earnings,
-    raw: doc,
   };
 }
 
 const DashboardPage = () => {
-  const [doctors, setDoctors] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const { getToken, isLoaded: authLoaded, isSignedIn } = useAuth();
 
-  // new patient count
+  const [doctors, setDoctors] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
   const [patientCount, setPatientCount] = useState(null);
-  const [patientCountLoading, setPatientCountLoading] = useState(false);
+  const [patientCountLoading, setPatientCountLoading] = useState(true);
+  const [patientCountError, setPatientCountError] = useState('');
 
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
 
-  // to load doctors from the server
+  // Load doctors from the configured backend.
   useEffect(() => {
-    let mounted = true;
+    if (!authLoaded) return;
+
+    if (!isSignedIn) {
+      setDoctors([]);
+      setError('Please sign in to load dashboard data.');
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+
     async function loadDoctors() {
       setLoading(true);
-      setError(null);
+      setError('');
+
       try {
-        const url = `${API_BASE}/api/doctors?limit=200`;
-        const res = await fetch(url);
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(
-            body?.message || `Failed to fetch doctors (${res.status})`,
-          );
+        const token = await getToken();
+
+        if (!token) {
+          throw new Error('Unable to retrieve your authentication token.');
         }
-        const body = await res.json();
-        let list = [];
-        if (Array.isArray(body)) list = body;
-        else if (Array.isArray(body.doctors)) list = body.doctors;
-        else if (Array.isArray(body.data)) list = body.data;
-        else if (Array.isArray(body.items)) list = body.items;
-        else {
-          const firstArray = Object.values(body).find((v) => Array.isArray(v));
-          if (firstArray) list = firstArray;
+
+        const response = await fetch(`${DOCTORS_API}?limit=200`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error(await getResponseError(response));
         }
-        const normalized = list.map((d) => normalizeDoctor(d));
-        if (mounted) setDoctors(normalized);
+
+        const body = await response.json();
+        const list = extractDoctors(body);
+
+        if (body?.success === false) {
+          throw new Error(body.message || 'Unable to load doctors.');
+        }
+
+        const normalized = list.map((doctor, index) =>
+          normalizeDoctor(doctor, index),
+        );
+
+        if (!controller.signal.aborted) {
+          setDoctors(normalized);
+        }
       } catch (err) {
+        if (err.name === 'AbortError') return;
+
         console.error('Failed to load doctors:', err);
-        if (mounted) {
-          setError(err.message || 'Failed to load doctors');
+
+        if (!controller.signal.aborted) {
           setDoctors([]);
+          setError(err.message || 'Failed to load doctors.');
         }
       } finally {
-        if (mounted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }
-    loadDoctors();
-    return () => {
-      mounted = false;
-    };
-  }, []);
 
+    loadDoctors();
+
+    return () => controller.abort();
+  }, [authLoaded, isSignedIn, getToken]);
+
+  // Load the registered-patient count.
   useEffect(() => {
-    let mounted = true;
+    if (!authLoaded) return;
+
+    if (!isSignedIn) {
+      setPatientCount(null);
+      setPatientCountError('Sign in required.');
+      setPatientCountLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+
     async function loadPatientCount() {
       setPatientCountLoading(true);
+      setPatientCountError('');
+
       try {
-        const res = await fetch(PATIENT_COUNT_API);
-        if (!res.ok) {
-          console.warn('Patient count fetch failed:', res.status);
-          if (mounted) setPatientCount(0);
-          return;
+        const token = await getToken();
+
+        if (!token) {
+          throw new Error('Unable to retrieve your authentication token.');
         }
 
-        const body = await res.json().catch(() => ({}));
-        const count = Number(
-          body?.count ?? body?.totalUsers ?? body?.data ?? 0,
-        );
-        if (mounted) setPatientCount(isNaN(count) ? 0 : count);
+        const response = await fetch(PATIENT_COUNT_API, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error(await getResponseError(response));
+        }
+
+        const body = await response.json();
+
+        if (body?.success === false) {
+          throw new Error(body.message || 'Unable to load patient count.');
+        }
+
+        const countValue =
+          body?.count ??
+          body?.totalPatients ??
+          body?.totalUsers ??
+          body?.data?.count ??
+          body?.data?.totalPatients ??
+          body?.data;
+
+        const count =
+          typeof countValue === 'number' || typeof countValue === 'string'
+            ? Number(countValue)
+            : NaN;
+
+        if (!Number.isFinite(count) || count < 0) {
+          throw new Error('The patient count response has an invalid format.');
+        }
+
+        if (!controller.signal.aborted) {
+          setPatientCount(count);
+        }
       } catch (err) {
+        if (err.name === 'AbortError') return;
+
         console.error('Failed to fetch patient count:', err);
-        if (mounted) setPatientCount(0);
+
+        if (!controller.signal.aborted) {
+          setPatientCount(null);
+          setPatientCountError(err.message || 'Unable to load patient count.');
+        }
       } finally {
-        if (mounted) setPatientCountLoading(false);
+        if (!controller.signal.aborted) {
+          setPatientCountLoading(false);
+        }
       }
     }
-    loadPatientCount();
-    return () => {
-      mounted = false;
-    };
-  }, []);
 
-  // derived totals
+    loadPatientCount();
+
+    return () => controller.abort();
+  }, [authLoaded, isSignedIn, getToken]);
+
+  // Calculate dashboard totals.
   const totals = useMemo(() => {
-    const totalDoctors = doctors.length;
-    const totalAppointments = doctors.reduce(
-      (s, d) => s + safeNumber(d.appointments?.total, 0),
-      0,
-    );
-    const totalEarnings = doctors.reduce(
-      (s, d) => s + safeNumber(d.earnings, 0),
-      0,
-    );
-    const completed = doctors.reduce(
-      (s, d) => s + safeNumber(d.appointments?.completed, 0),
-      0,
-    );
-    const canceled = doctors.reduce(
-      (s, d) => s + safeNumber(d.appointments?.canceled, 0),
-      0,
-    );
-    const totalLoginPatients =
-      doctors.reduce((s, d) => s + (d.raw?.loginPatientsCount ?? 0), 0) || 0;
     return {
-      totalDoctors,
-      totalAppointments,
-      totalEarnings,
-      completed,
-      canceled,
-      totalLoginPatients,
+      totalDoctors: doctors.length,
+
+      totalAppointments: doctors.reduce(
+        (sum, doctor) => sum + doctor.appointments.total,
+        0,
+      ),
+
+      completed: doctors.reduce(
+        (sum, doctor) => sum + doctor.appointments.completed,
+        0,
+      ),
+
+      canceled: doctors.reduce(
+        (sum, doctor) => sum + doctor.appointments.canceled,
+        0,
+      ),
+
+      // Null indicates that actual earnings were not supplied.
+      totalEarnings: doctors.every((doctor) => doctor.earnings !== null)
+        ? doctors.reduce((sum, doctor) => sum + doctor.earnings, 0)
+        : null,
     };
   }, [doctors]);
 
-  // to filter
+  // Search by name, specialization, or fee.
   const filteredDoctors = useMemo(() => {
-    if (!query) return doctors;
-    const q = query.trim().toLowerCase();
-    const qNum = Number(q);
-    return doctors.filter((d) => {
-      if (d.name.toLowerCase().includes(q)) return true;
-      if ((d.specialization || '').toLowerCase().includes(q)) return true;
-      if (d.fee.toString().includes(q)) return true;
-      if (!Number.isNaN(qNum) && d.fee <= qNum) return true;
-      return false;
+    const searchTerm = query.trim().toLowerCase();
+
+    if (!searchTerm) return doctors;
+
+    return doctors.filter((doctor) => {
+      return (
+        doctor.name.toLowerCase().includes(searchTerm) ||
+        doctor.specialization.toLowerCase().includes(searchTerm) ||
+        String(doctor.fee).includes(searchTerm)
+      );
     });
   }, [doctors, query]);
 
-  const INITIAL_COUNT = 8;
   const visibleDoctors = showAll
     ? filteredDoctors
     : filteredDoctors.slice(0, INITIAL_COUNT);
@@ -221,56 +356,246 @@ const DashboardPage = () => {
   return (
     <div className={s.pageContainer}>
       <div className={s.maxWidthContainer}>
+        {/* Dashboard heading */}
         <div className={s.headerContainer}>
           <div>
             <h1 className={s.headerTitle}>DASHBOARD</h1>
             <p className={s.headerSubtitle}>
-              Overview of doctors & appointments
+              Overview of doctors &amp; appointments
             </p>
           </div>
         </div>
 
-        {/* stats section*/}
+        {/* Statistics */}
         <div className={s.statsGrid}>
           <StatCard
             icon={<Users className="w-6 h-6" />}
             label="Total Doctors"
-            value={totals.totalDoctors}
+            value={loading && !error ? 'Loading...' : totals.totalDoctors}
           />
-          {/* shows count fetch from this backend */}
+
           <StatCard
             icon={<UserRoundCheck className="w-6 h-6" />}
             label="Total Registered Users"
-            value={
-              patientCountLoading
-                ? 'Loading...'
-                : (patientCount ?? totals.totalLoginPatients)
-            }
+            value={patientCountLoading ? 'Loading...' : (patientCount ?? '—')}
           />
 
           <StatCard
             icon={<CalendarRange className="w-6 h-6" />}
             label="Total Appointments"
-            value={totals.totalAppointments}
+            value={loading && !error ? 'Loading...' : totals.totalAppointments}
           />
 
           <StatCard
             icon={<BadgeIndianRupee className="w-6 h-6" />}
             label="Total Earnings"
-            value={`₹ ${totals.totalEarnings.toLocaleString()}`}
+            value={
+              loading && !error
+                ? 'Loading...'
+                : totals.totalEarnings === null
+                  ? '—'
+                  : formatCurrency(totals.totalEarnings)
+            }
           />
 
           <StatCard
             icon={<CheckCircle className="w-6 h-6" />}
             label="Completed"
-            value={totals.completed}
+            value={loading && !error ? 'Loading...' : totals.completed}
           />
 
           <StatCard
             icon={<XCircle className="w-6 h-6" />}
             label="Canceled"
-            value={totals.canceled}
+            value={loading && !error ? 'Loading...' : totals.canceled}
           />
+        </div>
+
+        {patientCountError && (
+          <p className="mb-4 text-sm text-amber-700" role="status">
+            Registered-patient count unavailable: {patientCountError}
+          </p>
+        )}
+
+        {/* Search */}
+        <div className="mb-6">
+          <label htmlFor="doctor-search" className={s.searchLabel}>
+            Search Doctors
+          </label>
+
+          <div className={s.searchContainer}>
+            <div className={s.searchInputContainer}>
+              <input
+                id="doctor-search"
+                type="search"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setShowAll(false);
+                }}
+                className={s.searchInput}
+                placeholder="Search name / specialization / fee"
+                autoComplete="off"
+              />
+
+              <Search className={s.searchIcon} aria-hidden="true" />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setShowAll(false);
+              }}
+              className={`${s.clearButton} ${s.cursorPointer}`}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+
+        {/* Doctors table */}
+        <div className={s.tableContainer}>
+          <div className={s.tableHeader}>
+            <h2 className={s.tableTitle}>Doctors</h2>
+
+            <p className={s.tableCount} aria-live="polite">
+              {loading
+                ? 'Loading doctors...'
+                : `Showing ${visibleDoctors.length} of ${filteredDoctors.length}`}
+            </p>
+          </div>
+
+          {error && (
+            <div className={s.errorContainer} role="alert">
+              <p>Error loading doctors: {error}</p>
+              <p className="mt-1 text-sm">
+                Check your backend URL, authentication, and API response.
+              </p>
+            </div>
+          )}
+
+          {!loading && !error && filteredDoctors.length === 0 && (
+            <div className="p-8 text-center text-gray-500">
+              {query.trim()
+                ? 'No doctors match your search.'
+                : 'No doctors have been added yet.'}
+            </div>
+          )}
+
+          {/* Desktop table */}
+          <div className={s.tableWrapper}>
+            <table className={s.table}>
+              <thead className={s.tableHead}>
+                <tr>
+                  <th scope="col" className={s.tableHeaderCell}>
+                    Doctor
+                  </th>
+                  <th scope="col" className={s.tableHeaderCell}>
+                    Specialization
+                  </th>
+                  <th scope="col" className={s.tableHeaderCell}>
+                    Fee
+                  </th>
+                  <th scope="col" className={s.tableHeaderCell}>
+                    Appointments
+                  </th>
+                  <th scope="col" className={s.tableHeaderCell}>
+                    Completed
+                  </th>
+                  <th scope="col" className={s.tableHeaderCell}>
+                    Canceled
+                  </th>
+                  <th scope="col" className={s.tableHeaderCell}>
+                    Total Earnings
+                  </th>
+                </tr>
+              </thead>
+
+              <tbody className={s.tableBody}>
+                {visibleDoctors.map((doctor, index) => (
+                  <tr
+                    key={doctor.id}
+                    className={`${s.tableRow} ${
+                      index % 2 === 0 ? s.tableRowEven : s.tableRowOdd
+                    }`}
+                  >
+                    <td className={`${s.tableCell} ${s.tableCellFlex}`}>
+                      <div className={s.verticalLine} />
+
+                      <img
+                        src={doctor.image}
+                        alt={doctor.name}
+                        className={s.doctorImage}
+                        loading="lazy"
+                        onError={(event) => {
+                          event.currentTarget.onerror = null;
+                          event.currentTarget.src =
+                            'https://placehold.co/80x80?text=Doctor';
+                        }}
+                      />
+
+                      <div>
+                        <div className={s.doctorName}>{doctor.name}</div>
+                        <div className={s.doctorId}>ID: {doctor.id}</div>
+                      </div>
+                    </td>
+
+                    <td className={`${s.tableCell} ${s.doctorSpecialization}`}>
+                      {doctor.specialization}
+                    </td>
+
+                    <td className={`${s.tableCell} ${s.feeText}`}>
+                      {formatCurrency(doctor.fee)}
+                    </td>
+
+                    <td className={`${s.tableCell} ${s.appointmentsText}`}>
+                      {doctor.appointments.total}
+                    </td>
+
+                    <td className={`${s.tableCell} ${s.completedText}`}>
+                      {doctor.appointments.completed}
+                    </td>
+
+                    <td className={`${s.tableCell} ${s.canceledText}`}>
+                      {doctor.appointments.canceled}
+                    </td>
+
+                    <td className={`${s.tableCell} ${s.earningsText}`}>
+                      {doctor.earnings === null
+                        ? '—'
+                        : formatCurrency(doctor.earnings)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile doctor cards */}
+          <div className={s.mobileDoctorContainer}>
+            <div className={s.mobileDoctorGrid}>
+              {visibleDoctors.map((doctor) => (
+                <MobileDoctorCard key={doctor.id} doctor={doctor} />
+              ))}
+            </div>
+          </div>
+
+          {/* Show more / less */}
+          {!loading && filteredDoctors.length > INITIAL_COUNT && (
+            <div className="flex justify-center p-4">
+              <button
+                type="button"
+                onClick={() => setShowAll((previous) => !previous)}
+                className={`${s.showMoreButton} ${s.cursorPointer}`}
+                aria-expanded={showAll}
+              >
+                {showAll
+                  ? 'Show less'
+                  : `Show more (${filteredDoctors.length - INITIAL_COUNT})`}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -279,16 +604,80 @@ const DashboardPage = () => {
 
 export default DashboardPage;
 
+// Reusable statistics card.
 function StatCard({ icon, label, value }) {
   return (
     <div className={s.statCard}>
       <div className={s.statCardContent}>
-        <div className={s.statIconContainer}>{icon}</div>
-        <div className="flex-1">
+        <div className={s.statIconContainer} aria-hidden="true">
+          {icon}
+        </div>
+
+        <div className="flex-1 min-w-0">
           <div className={s.statLabel}>{label}</div>
           <div className={s.statValue}>{value}</div>
         </div>
       </div>
     </div>
+  );
+}
+
+// Responsive doctor card.
+function MobileDoctorCard({ doctor }) {
+  const { name, specialization, fee, image, appointments, earnings } = doctor;
+
+  return (
+    <article className={s.mobileDoctorCard}>
+      <div className={s.mobileDoctorHeader}>
+        <div className="flex items-center gap-3 min-w-0">
+          <img
+            src={image}
+            alt={name}
+            className={s.mobileDoctorImage}
+            loading="lazy"
+            onError={(event) => {
+              event.currentTarget.onerror = null;
+              event.currentTarget.src =
+                'https://placehold.co/80x80?text=Doctor';
+            }}
+          />
+
+          <div className="min-w-0">
+            <div className={s.mobileDoctorName}>{name}</div>
+            <div className={s.mobileDoctorSpecialization}>{specialization}</div>
+          </div>
+        </div>
+
+        <div className={s.mobileDoctorFee}>{formatCurrency(fee)}</div>
+      </div>
+
+      <div className={s.mobileStatsGrid}>
+        <div>
+          <div className={s.mobileStatLabel}>Appointments</div>
+          <div className={s.mobileStatValue}>{appointments.total}</div>
+        </div>
+
+        <div>
+          <div className={s.mobileStatLabel}>Completed</div>
+          <div className={`${s.mobileStatValue} ${s.textEmerald600}`}>
+            {appointments.completed}
+          </div>
+        </div>
+
+        <div>
+          <div className={s.mobileStatLabel}>Canceled</div>
+          <div className={`${s.mobileStatValue} ${s.textRose500}`}>
+            {appointments.canceled}
+          </div>
+        </div>
+      </div>
+
+      <div className={s.mobileEarningsContainer}>
+        <div>Earnings</div>
+        <div className="font-semibold">
+          {earnings === null ? '—' : formatCurrency(earnings)}
+        </div>
+      </div>
+    </article>
   );
 }
