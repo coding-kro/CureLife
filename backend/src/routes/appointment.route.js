@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import { clerkMiddleware } from '@clerk/express';
 
 import {
   cancelAppointmentController,
@@ -16,9 +15,6 @@ import {
 import { requireClerkAuth } from '../middlewares/auth.middleware.js';
 
 export const appointmentRouter = Router();
-
-// Initialize Clerk authentication
-appointmentRouter.use(clerkMiddleware());
 
 // Patient routes
 appointmentRouter.post('/', requireClerkAuth, createAppointmentController);

@@ -119,8 +119,7 @@ function normalizeDoctor(doc, index) {
     ),
   };
 
-  // Use reported earnings only. Do not assume every completed
-  // appointment has been paid or that the current fee was charged.
+  // Use reported earnings only.
   const reportedEarnings = doc.earnings ?? doc.revenue;
 
   const earnings =
@@ -153,28 +152,25 @@ const DashboardPage = () => {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
 
-  // Load doctors from the configured backend.
+  // Load doctors only after Clerk has loaded and the user is signed in.
   useEffect(() => {
-    if (!authLoaded) return;
-
-    if (!isSignedIn) {
-      setDoctors([]);
-      setError('Please sign in to load dashboard data.');
-      setLoading(false);
-      return;
-    }
+    if (!authLoaded || !isSignedIn) return;
 
     const controller = new AbortController();
 
     async function loadDoctors() {
-      setLoading(true);
-      setError('');
-
       try {
         const token = await getToken();
 
+        console.log('Patient count auth check:', {
+          hasToken: Boolean(token),
+          tokenLength: token?.length ?? 0,
+        });
+        
         if (!token) {
-          throw new Error('Unable to retrieve your authentication token.');
+          throw new Error(
+            'Unable to retrieve your authentication token. Please sign in again.',
+          );
         }
 
         const response = await fetch(`${DOCTORS_API}?limit=200`, {
@@ -190,18 +186,18 @@ const DashboardPage = () => {
         }
 
         const body = await response.json();
-        const list = extractDoctors(body);
 
         if (body?.success === false) {
           throw new Error(body.message || 'Unable to load doctors.');
         }
 
-        const normalized = list.map((doctor, index) =>
+        const normalized = extractDoctors(body).map((doctor, index) =>
           normalizeDoctor(doctor, index),
         );
 
         if (!controller.signal.aborted) {
           setDoctors(normalized);
+          setError('');
         }
       } catch (err) {
         if (err.name === 'AbortError') return;
@@ -224,28 +220,26 @@ const DashboardPage = () => {
     return () => controller.abort();
   }, [authLoaded, isSignedIn, getToken]);
 
-  // Load the registered-patient count.
+  // Load registered-patient count without synchronous state updates
+  // inside the effect's initial authentication checks.
   useEffect(() => {
-    if (!authLoaded) return;
-
-    if (!isSignedIn) {
-      setPatientCount(null);
-      setPatientCountError('Sign in required.');
-      setPatientCountLoading(false);
-      return;
-    }
+    if (!authLoaded || !isSignedIn) return;
 
     const controller = new AbortController();
 
     async function loadPatientCount() {
-      setPatientCountLoading(true);
-      setPatientCountError('');
-
       try {
         const token = await getToken();
 
+        console.log('Patient count auth check:', {
+          hasToken: Boolean(token),
+          tokenLength: token?.length ?? 0,
+        });
+
         if (!token) {
-          throw new Error('Unable to retrieve your authentication token.');
+          throw new Error(
+            'Unable to retrieve your authentication token. Please sign in again.',
+          );
         }
 
         const response = await fetch(PATIENT_COUNT_API, {
@@ -285,6 +279,7 @@ const DashboardPage = () => {
 
         if (!controller.signal.aborted) {
           setPatientCount(count);
+          setPatientCountError('');
         }
       } catch (err) {
         if (err.name === 'AbortError') return;
@@ -307,9 +302,32 @@ const DashboardPage = () => {
     return () => controller.abort();
   }, [authLoaded, isSignedIn, getToken]);
 
+  // Derive authentication-related UI rather than setting state in effects.
+  const displayedPatientCount = !authLoaded
+    ? 'Loading...'
+    : !isSignedIn
+      ? '—'
+      : patientCountLoading
+        ? 'Loading...'
+        : (patientCount ?? '—');
+
+  const displayedPatientCountError = !authLoaded
+    ? ''
+    : !isSignedIn
+      ? 'Please sign in to view the registered-patient count.'
+      : patientCountError;
+
+  const displayedDoctorError = !authLoaded
+    ? ''
+    : !isSignedIn
+      ? 'Please sign in to load dashboard data.'
+      : error;
+
+  const displayedDoctorLoading = !authLoaded || (isSignedIn && loading);
+
   // Calculate dashboard totals.
-  const totals = useMemo(() => {
-    return {
+  const totals = useMemo(
+    () => ({
       totalDoctors: doctors.length,
 
       totalAppointments: doctors.reduce(
@@ -327,12 +345,12 @@ const DashboardPage = () => {
         0,
       ),
 
-      // Null indicates that actual earnings were not supplied.
       totalEarnings: doctors.every((doctor) => doctor.earnings !== null)
         ? doctors.reduce((sum, doctor) => sum + doctor.earnings, 0)
         : null,
-    };
-  }, [doctors]);
+    }),
+    [doctors],
+  );
 
   // Search by name, specialization, or fee.
   const filteredDoctors = useMemo(() => {
@@ -371,49 +389,75 @@ const DashboardPage = () => {
           <StatCard
             icon={<Users className="w-6 h-6" />}
             label="Total Doctors"
-            value={loading && !error ? 'Loading...' : totals.totalDoctors}
+            value={
+              displayedDoctorLoading
+                ? 'Loading...'
+                : displayedDoctorError
+                  ? '—'
+                  : totals.totalDoctors
+            }
           />
 
           <StatCard
             icon={<UserRoundCheck className="w-6 h-6" />}
             label="Total Registered Users"
-            value={patientCountLoading ? 'Loading...' : (patientCount ?? '—')}
+            value={displayedPatientCount}
           />
 
           <StatCard
             icon={<CalendarRange className="w-6 h-6" />}
             label="Total Appointments"
-            value={loading && !error ? 'Loading...' : totals.totalAppointments}
+            value={
+              displayedDoctorLoading
+                ? 'Loading...'
+                : displayedDoctorError
+                  ? '—'
+                  : totals.totalAppointments
+            }
           />
 
           <StatCard
             icon={<BadgeIndianRupee className="w-6 h-6" />}
             label="Total Earnings"
             value={
-              loading && !error
+              displayedDoctorLoading
                 ? 'Loading...'
-                : totals.totalEarnings === null
+                : displayedDoctorError
                   ? '—'
-                  : formatCurrency(totals.totalEarnings)
+                  : totals.totalEarnings === null
+                    ? '—'
+                    : formatCurrency(totals.totalEarnings)
             }
           />
 
           <StatCard
             icon={<CheckCircle className="w-6 h-6" />}
             label="Completed"
-            value={loading && !error ? 'Loading...' : totals.completed}
+            value={
+              displayedDoctorLoading
+                ? 'Loading...'
+                : displayedDoctorError
+                  ? '—'
+                  : totals.completed
+            }
           />
 
           <StatCard
             icon={<XCircle className="w-6 h-6" />}
             label="Canceled"
-            value={loading && !error ? 'Loading...' : totals.canceled}
+            value={
+              displayedDoctorLoading
+                ? 'Loading...'
+                : displayedDoctorError
+                  ? '—'
+                  : totals.canceled
+            }
           />
         </div>
 
-        {patientCountError && (
+        {displayedPatientCountError && (
           <p className="mb-4 text-sm text-amber-700" role="status">
-            Registered-patient count unavailable: {patientCountError}
+            Registered-patient count unavailable: {displayedPatientCountError}
           </p>
         )}
 
@@ -460,28 +504,32 @@ const DashboardPage = () => {
             <h2 className={s.tableTitle}>Doctors</h2>
 
             <p className={s.tableCount} aria-live="polite">
-              {loading
+              {displayedDoctorLoading
                 ? 'Loading doctors...'
-                : `Showing ${visibleDoctors.length} of ${filteredDoctors.length}`}
+                : displayedDoctorError
+                  ? 'Doctors unavailable'
+                  : `Showing ${visibleDoctors.length} of ${filteredDoctors.length}`}
             </p>
           </div>
 
-          {error && (
+          {displayedDoctorError && (
             <div className={s.errorContainer} role="alert">
-              <p>Error loading doctors: {error}</p>
+              <p>Error loading doctors: {displayedDoctorError}</p>
               <p className="mt-1 text-sm">
                 Check your backend URL, authentication, and API response.
               </p>
             </div>
           )}
 
-          {!loading && !error && filteredDoctors.length === 0 && (
-            <div className="p-8 text-center text-gray-500">
-              {query.trim()
-                ? 'No doctors match your search.'
-                : 'No doctors have been added yet.'}
-            </div>
-          )}
+          {!displayedDoctorLoading &&
+            !displayedDoctorError &&
+            filteredDoctors.length === 0 && (
+              <div className="p-8 text-center text-gray-500">
+                {query.trim()
+                  ? 'No doctors match your search.'
+                  : 'No doctors have been added yet.'}
+              </div>
+            )}
 
           {/* Desktop table */}
           <div className={s.tableWrapper}>
@@ -513,61 +561,65 @@ const DashboardPage = () => {
               </thead>
 
               <tbody className={s.tableBody}>
-                {visibleDoctors.map((doctor, index) => (
-                  <tr
-                    key={doctor.id}
-                    className={`${s.tableRow} ${
-                      index % 2 === 0 ? s.tableRowEven : s.tableRowOdd
-                    }`}
-                  >
-                    <td className={`${s.tableCell} ${s.tableCellFlex}`}>
-                      <div className={s.verticalLine} />
+                {!displayedDoctorLoading &&
+                  !displayedDoctorError &&
+                  visibleDoctors.map((doctor, index) => (
+                    <tr
+                      key={doctor.id}
+                      className={`${s.tableRow} ${
+                        index % 2 === 0 ? s.tableRowEven : s.tableRowOdd
+                      }`}
+                    >
+                      <td className={`${s.tableCell} ${s.tableCellFlex}`}>
+                        <div className={s.verticalLine} />
 
-                      <img
-                        src={doctor.image}
-                        alt={doctor.name}
-                        className={s.doctorImage}
-                        loading="lazy"
-                        onError={(event) => {
-                          event.currentTarget.onerror = null;
-                          event.currentTarget.src =
-                            'https://placehold.co/80x80?text=Doctor';
-                        }}
-                      />
+                        <img
+                          src={doctor.image}
+                          alt={doctor.name}
+                          className={s.doctorImage}
+                          loading="lazy"
+                          onError={(event) => {
+                            event.currentTarget.onerror = null;
+                            event.currentTarget.src =
+                              'https://placehold.co/80x80?text=Doctor';
+                          }}
+                        />
 
-                      <div>
-                        <div className={s.doctorName}>{doctor.name}</div>
-                        <div className={s.doctorId}>ID: {doctor.id}</div>
-                      </div>
-                    </td>
+                        <div>
+                          <div className={s.doctorName}>{doctor.name}</div>
+                          <div className={s.doctorId}>ID: {doctor.id}</div>
+                        </div>
+                      </td>
 
-                    <td className={`${s.tableCell} ${s.doctorSpecialization}`}>
-                      {doctor.specialization}
-                    </td>
+                      <td
+                        className={`${s.tableCell} ${s.doctorSpecialization}`}
+                      >
+                        {doctor.specialization}
+                      </td>
 
-                    <td className={`${s.tableCell} ${s.feeText}`}>
-                      {formatCurrency(doctor.fee)}
-                    </td>
+                      <td className={`${s.tableCell} ${s.feeText}`}>
+                        {formatCurrency(doctor.fee)}
+                      </td>
 
-                    <td className={`${s.tableCell} ${s.appointmentsText}`}>
-                      {doctor.appointments.total}
-                    </td>
+                      <td className={`${s.tableCell} ${s.appointmentsText}`}>
+                        {doctor.appointments.total}
+                      </td>
 
-                    <td className={`${s.tableCell} ${s.completedText}`}>
-                      {doctor.appointments.completed}
-                    </td>
+                      <td className={`${s.tableCell} ${s.completedText}`}>
+                        {doctor.appointments.completed}
+                      </td>
 
-                    <td className={`${s.tableCell} ${s.canceledText}`}>
-                      {doctor.appointments.canceled}
-                    </td>
+                      <td className={`${s.tableCell} ${s.canceledText}`}>
+                        {doctor.appointments.canceled}
+                      </td>
 
-                    <td className={`${s.tableCell} ${s.earningsText}`}>
-                      {doctor.earnings === null
-                        ? '—'
-                        : formatCurrency(doctor.earnings)}
-                    </td>
-                  </tr>
-                ))}
+                      <td className={`${s.tableCell} ${s.earningsText}`}>
+                        {doctor.earnings === null
+                          ? '—'
+                          : formatCurrency(doctor.earnings)}
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
@@ -575,27 +627,31 @@ const DashboardPage = () => {
           {/* Mobile doctor cards */}
           <div className={s.mobileDoctorContainer}>
             <div className={s.mobileDoctorGrid}>
-              {visibleDoctors.map((doctor) => (
-                <MobileDoctorCard key={doctor.id} doctor={doctor} />
-              ))}
+              {!displayedDoctorLoading &&
+                !displayedDoctorError &&
+                visibleDoctors.map((doctor) => (
+                  <MobileDoctorCard key={doctor.id} doctor={doctor} />
+                ))}
             </div>
           </div>
 
           {/* Show more / less */}
-          {!loading && filteredDoctors.length > INITIAL_COUNT && (
-            <div className="flex justify-center p-4">
-              <button
-                type="button"
-                onClick={() => setShowAll((previous) => !previous)}
-                className={`${s.showMoreButton} ${s.cursorPointer}`}
-                aria-expanded={showAll}
-              >
-                {showAll
-                  ? 'Show less'
-                  : `Show more (${filteredDoctors.length - INITIAL_COUNT})`}
-              </button>
-            </div>
-          )}
+          {!displayedDoctorLoading &&
+            !displayedDoctorError &&
+            filteredDoctors.length > INITIAL_COUNT && (
+              <div className="flex justify-center p-4">
+                <button
+                  type="button"
+                  onClick={() => setShowAll((previous) => !previous)}
+                  className={`${s.showMoreButton} ${s.cursorPointer}`}
+                  aria-expanded={showAll}
+                >
+                  {showAll
+                    ? 'Show less'
+                    : `Show more (${filteredDoctors.length - INITIAL_COUNT})`}
+                </button>
+              </div>
+            )}
         </div>
       </div>
     </div>
