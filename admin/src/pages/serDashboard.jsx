@@ -1,7 +1,7 @@
-import Navbar from '../components/navbar';
+import Navbar from '../components/Navbar';
 import ServiceDashboard from '../components/serviceDashboard';
 
-const serDashboard = () => {
+const SerDashboard = () => {
   return (
     <div>
       <Navbar />
@@ -10,4 +10,4 @@ const serDashboard = () => {
   );
 };
 
-export default serDashboard;
+export default SerDashboard;
