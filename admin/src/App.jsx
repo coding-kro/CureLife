@@ -6,6 +6,7 @@ import Home from './pages/Home';
 import Add from './pages/Add';
 import List from './pages/List';
 import Appointments from './pages/Appointments';
+import SerDashboard from './pages/serDashboard';
 
 function RequiredAuth({ children }) {
   const { isLoaded, isSignedIn } = useUser();
@@ -90,6 +91,15 @@ const App = () => {
         element={
           <RequiredAuth>
             <Appointments />
+          </RequiredAuth>
+        }
+      />
+
+      <Route
+        path="/service-dashboard"
+        element={
+          <RequiredAuth>
+            <SerDashboard />
           </RequiredAuth>
         }
       />
