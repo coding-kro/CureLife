@@ -5,6 +5,7 @@ import Hero from './pages/Hero';
 import Home from './pages/Home';
 import Add from './pages/Add';
 import List from './pages/List';
+import Appointments from './pages/Appointments';
 
 function RequiredAuth({ children }) {
   const { isLoaded, isSignedIn } = useUser();
@@ -80,6 +81,15 @@ const App = () => {
         element={
           <RequiredAuth>
             <List />
+          </RequiredAuth>
+        }
+      />
+
+      <Route
+        path="/appointments"
+        element={
+          <RequiredAuth>
+            <Appointments />
           </RequiredAuth>
         }
       />
