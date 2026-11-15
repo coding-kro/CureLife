@@ -1058,6 +1058,8 @@ const AddService = ({ serviceId }) => {
           </div>
         </div>
       </form>
+
+      <style>{addServiceStyles.customCSS}</style>
     </div>
   );
 };
