@@ -535,7 +535,7 @@ export const footerStyles = {
 
   // Social icon colors
   facebookColor: 'hover:text-blue-600',
-  twitterColor: 'hover:text-blue-400',
+  xColor: 'hover:text-black',
   instagramColor: 'hover:text-pink-600',
   linkedinColor: 'hover:text-blue-700',
   youtubeColor: 'hover:text-red-600',
