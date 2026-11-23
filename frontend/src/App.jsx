@@ -4,6 +4,7 @@ import Doctors from './pages/Doctors';
 import DoctorDetail from './pages/DoctorDetail';
 import Service from './pages/Service';
 import ServiceDetailPage from './pages/ServiceDetailPage';
+import Contact from './pages/Contact';
 
 const App = () => {
   return (
@@ -15,6 +16,8 @@ const App = () => {
 
         <Route path="/services" element={<Service />} />
         <Route path="/services/:id" element={<ServiceDetailPage />} />
+
+        <Route path="/contact" element={<Contact />} />
       </Routes>
     </div>
   );
