@@ -13,10 +13,11 @@ import {
 } from '../controllers/appointment.controller.js';
 
 import { requireClerkAuth } from '../middlewares/auth.middleware.js';
+import { doctorAuth } from '../middlewares/doctorAuth.js';
 
 export const appointmentRouter = Router();
 
-// Patient routes
+// Patient routes — Clerk authentication
 appointmentRouter.post('/', requireClerkAuth, createAppointmentController);
 
 appointmentRouter.get(
@@ -33,16 +34,17 @@ appointmentRouter.post(
   cancelAppointmentController,
 );
 
-// Doctor and admin routes
-appointmentRouter.get('/', requireClerkAuth, getAppointementsController);
-
+// Doctor routes — Custom JWT authentication
 appointmentRouter.get(
   '/doctor/:doctorId',
-  requireClerkAuth,
+  doctorAuth,
   getAppointmentByDoctorController,
 );
 
-appointmentRouter.put('/:id', requireClerkAuth, updateAppointementController);
+appointmentRouter.put('/:id', doctorAuth, updateAppointementController);
+
+// Admin routes — Clerk authentication
+appointmentRouter.get('/', requireClerkAuth, getAppointementsController);
 
 appointmentRouter.get('/stats/summary', requireClerkAuth, getStatsController);
 
