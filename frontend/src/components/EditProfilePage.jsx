@@ -26,7 +26,7 @@ import { editProfilePageStyles } from '../assets/dummyStyles';
 const STORAGE_KEY = 'doctorToken_v1';
 
 const API_ROOT = (
-  import.meta.env.VITE_API_BASE || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 ).replace(/\/+$/, '');
 
 const getDoctorsApiBase = (apiBase) => {

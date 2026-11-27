@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { dashboardStyles } from '../assets/dummyStyles';
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:3000/api';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
 
 // date with time
 function parseDateTime(date, time) {
@@ -223,7 +223,7 @@ export default function DashboardPage({ apiBase }) {
     .filter((a) => a.status === 'complete')
     .reduce((s, a) => s + (Number(a.fee) || 0), 0);
 
-    // to update the status of the appointment
+  // to update the status of the appointment
   async function updateStatusRemote(id, newStatusFrontend) {
     const appt = appointments.find((p) => p.id === id);
     if (!appt) return;

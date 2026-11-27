@@ -24,7 +24,7 @@ import { Toaster } from 'react-hot-toast';
 // API CONFIGURATION
 
 const API_BASE = (
-  import.meta.env.VITE_API_BASE || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 ).replace(/\/+$/, '');
 
 const API = axios.create({

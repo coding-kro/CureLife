@@ -1,4 +1,4 @@
-import  { useState } from 'react';
+import { useState } from 'react';
 import { loginPageStyles, toastStyles } from '../assets/dummyStyles';
 import logo from '../assets/logo.png';
 import { Toaster, toast } from 'react-hot-toast';
@@ -8,7 +8,7 @@ import { ArrowLeft } from 'lucide-react';
 const STORAGE_KEY = 'doctorToken_v1';
 
 const API_BASE = (
-  import.meta.env.VITE_API_BASE || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 ).replace(/\/+$/, '');
 
 const LoginPage = () => {

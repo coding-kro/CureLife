@@ -6,7 +6,7 @@ import { Calendar, Phone, Search, X } from 'lucide-react';
 // API configuration
 const getApiBase = () => {
   const configuredBase =
-    import.meta.env.VITE_API_BASE || 'http://localhost:3000/api';
+    import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
 
   const cleanBase = configuredBase.replace(/\/+$/, '');
 
