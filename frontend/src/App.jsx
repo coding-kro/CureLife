@@ -13,6 +13,8 @@ import Appointments from './pages/Appointments';
 import { useEffect, useState } from 'react';
 import { CircleChevronUp } from 'lucide-react';
 
+import VerifyPaymentPage from '../VerifyPaymentPage';
+
 const ScrollToTop = () => {
   const { pathname } = useLocation();
 
@@ -85,6 +87,10 @@ const App = () => {
             path="/doctor-admin/:id/profile/edit"
             element={<EditProfile />}
           />
+
+          {/* for the payment verificatons */}
+          <Route path="/appointment/success" element={<VerifyPaymentPage />} />
+          <Route path="/appointment/cancel" element={<VerifyPaymentPage />} />
         </Routes>
       </div>
 
