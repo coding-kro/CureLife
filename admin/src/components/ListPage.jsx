@@ -13,7 +13,7 @@ import {
 
 // API configuration
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 // Format YYYY-MM-DD into DD Mon YYYY
@@ -155,7 +155,7 @@ const ListPage = () => {
     setLoading(true);
 
     try {
-      const response = await fetch(`${API_BASE}/doctors`, {
+      const response = await fetch(`${API_BASE}/api/doctors`, {
         method: 'GET',
         credentials: 'include',
       });
@@ -245,7 +245,7 @@ const ListPage = () => {
 
     try {
       const response = await fetch(
-        `${API_BASE}/doctors/${encodeURIComponent(id)}`,
+        `${API_BASE}/api/doctors/${encodeURIComponent(id)}`,
         {
           method: 'DELETE',
           credentials: 'include',

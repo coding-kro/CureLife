@@ -8,7 +8,7 @@ import { ArrowLeft } from 'lucide-react';
 const STORAGE_KEY = 'doctorToken_v1';
 
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 const LoginPage = () => {
@@ -46,7 +46,7 @@ const LoginPage = () => {
     setBusy(true);
 
     try {
-      const res = await fetch(`${API_BASE}/doctors/login`, {
+      const res = await fetch(`${API_BASE}/api/doctors/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

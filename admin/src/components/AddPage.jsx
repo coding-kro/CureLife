@@ -11,7 +11,9 @@ import {
   XCircle,
 } from 'lucide-react';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
@@ -390,7 +392,7 @@ const AddPage = () => {
 
       // Do not set Content-Type manually for FormData.
       // The browser supplies the multipart boundary automatically.
-      const response = await fetch(`${API_BASE}/doctors`, {
+      const response = await fetch(`${API_BASE}/api/doctors`, {
         method: 'POST',
         body: formData,
         credentials: 'include',

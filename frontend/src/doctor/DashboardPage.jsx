@@ -10,7 +10,9 @@ import {
 } from 'lucide-react';
 import { dashboardStyles } from '../assets/dummyStyles';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
 // date with time
 function parseDateTime(date, time) {
@@ -148,7 +150,7 @@ function normalizeAppointment(a) {
   };
 }
 
-export default function DashboardPage({ apiBase }) {
+export default function DashboardPage() {
   const params = useParams();
   const location = useLocation();
 
@@ -156,7 +158,6 @@ export default function DashboardPage({ apiBase }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   location.search;
-  const API = apiBase || API_BASE;
 
   const doctorId = params.id;
 
@@ -164,7 +165,7 @@ export default function DashboardPage({ apiBase }) {
     setLoading(true);
     setError(null);
     try {
-      const basePath = `${API}/appointments/doctor/${encodeURIComponent(
+      const basePath = `${API_BASE}/api/appointments/doctor/${encodeURIComponent(
         doctorId,
       )}`;
       const url = `${basePath}`;
@@ -201,7 +202,7 @@ export default function DashboardPage({ apiBase }) {
 
   useEffect(() => {
     fetchAppointments();
-  }, [API, doctorId]);
+  }, [API_BASE, doctorId]);
 
   // computes the value for fiter
   const sorted = useMemo(() => {
@@ -235,7 +236,7 @@ export default function DashboardPage({ apiBase }) {
     );
 
     try {
-      const res = await fetch(`${API}/appointments/${id}`, {
+      const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: backendStatus }),
@@ -292,7 +293,7 @@ export default function DashboardPage({ apiBase }) {
     );
 
     try {
-      const res = await fetch(`${API}/appointments/${id}`, {
+      const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ date: newDate, time: time12 }),

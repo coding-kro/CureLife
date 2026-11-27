@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 /*  HELPERS  */
@@ -495,7 +495,7 @@ const ServiceAppointmentsPage = () => {
 
     try {
       const response = await fetch(
-        `${API_BASE}/service-appointments?limit=500`,
+        `${API_BASE}/api/service-appointments?limit=500`,
         getRequestOptions(),
       );
 
@@ -580,7 +580,7 @@ const ServiceAppointmentsPage = () => {
 
     try {
       const response = await fetch(
-        `${API_BASE}/service-appointments/${id}`,
+        `${API_BASE}/api/service-appointments/${id}`,
         getRequestOptions({
           method: 'PUT',
           headers: {
@@ -657,7 +657,7 @@ const ServiceAppointmentsPage = () => {
 
     try {
       const response = await fetch(
-        `${API_BASE}/service-appointments/${id}`,
+        `${API_BASE}/api/service-appointments/${id}`,
         getRequestOptions({
           method: 'PUT',
           headers: {
@@ -759,7 +759,7 @@ const ServiceAppointmentsPage = () => {
 
     try {
       const response = await fetch(
-        `${API_BASE}/service-appointments/${id}/cancel`,
+        `${API_BASE}/api/service-appointments/${id}/cancel`,
         getRequestOptions({
           method: 'POST',
         }),

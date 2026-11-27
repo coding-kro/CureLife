@@ -14,7 +14,7 @@ import {
 
 // API configuration
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 const INITIAL_COUNT = 8;
@@ -158,7 +158,7 @@ function ServiceDashboard({ services: servicesProp = null }) {
       }
 
       try {
-        const url = `${API_BASE}/service-appointments/stats/summary`;
+        const url = `${API_BASE}/api/service-appointments/stats/summary`;
 
         const response = await fetch(url, buildFetchOptions());
 

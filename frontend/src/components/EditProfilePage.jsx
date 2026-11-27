@@ -25,15 +25,9 @@ import { editProfilePageStyles } from '../assets/dummyStyles';
 
 const STORAGE_KEY = 'doctorToken_v1';
 
-const API_ROOT = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
-
-const getDoctorsApiBase = (apiBase) => {
-  const base = (apiBase || API_ROOT).replace(/\/+$/, '');
-
-  return base.endsWith('/doctors') ? base : `${base}/doctors`;
-};
 
 function parse12HourTimeToMinutes(time) {
   if (!time) return 0;
@@ -90,10 +84,8 @@ function normalizeDoctor(data) {
   };
 }
 
-export default function EditProfilePage({ apiBase }) {
+export default function EditProfilePage() {
   const { id } = useParams();
-
-  const API_BASE = getDoctorsApiBase(apiBase);
 
   const [doc, setDoc] = useState(null);
   const [editing, setEditing] = useState(false);
@@ -123,7 +115,7 @@ export default function EditProfilePage({ apiBase }) {
 
   // Public GET route: GET /api/doctors/:id
   const fetchDoctor = async () => {
-    const response = await fetch(`${API_BASE}/${id}`);
+    const response = await fetch(`${API_BASE}/api/${id}`);
 
     const json = await response.json();
 
@@ -393,7 +385,7 @@ export default function EditProfilePage({ apiBase }) {
         form.append('imageUrl', doc.imageUrl);
       }
 
-      const response = await fetch(`${API_BASE}/${id}`, {
+      const response = await fetch(`${API_BASE}/api/${id}`, {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${token}`,

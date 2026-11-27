@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 const months = [
@@ -179,7 +179,7 @@ const AddService = ({ serviceId }) => {
 
       try {
         const response = await fetch(
-          `${API_BASE}/services/${encodeURIComponent(serviceId)}`,
+          `${API_BASE}/api/services/${encodeURIComponent(serviceId)}`,
           getRequestOptions(),
         );
 
@@ -513,8 +513,8 @@ const AddService = ({ serviceId }) => {
       const isEditing = Boolean(serviceId);
 
       const url = isEditing
-        ? `${API_BASE}/services/${encodeURIComponent(serviceId)}`
-        : `${API_BASE}/services`;
+        ? `${API_BASE}/api/services/${encodeURIComponent(serviceId)}`
+        : `${API_BASE}/api/services`;
 
       const response = await fetch(url, {
         method: isEditing ? 'PUT' : 'POST',

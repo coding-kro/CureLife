@@ -25,8 +25,6 @@ const API_BASE = (
   import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
-const API_PREFIX = API_BASE.endsWith('/api') ? API_BASE : `${API_BASE}/api`;
-
 const RAZORPAY_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
 
 /* DATE HELPERS */
@@ -228,7 +226,7 @@ export default function DoctorDetail() {
       setDoctor(null);
 
       try {
-        const response = await fetch(`${API_PREFIX}/doctors/${id}`, {
+        const response = await fetch(`${API_BASE}/api/doctors/${id}`, {
           signal: controller.signal,
         });
 
@@ -426,7 +424,7 @@ export default function DoctorDetail() {
 
       /* STEP 1: CREATE APPOINTMENT  */
 
-      const response = await fetch(`${API_PREFIX}/appointments`, {
+      const response = await fetch(`${API_BASE}/api/appointments`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -540,7 +538,7 @@ export default function DoctorDetail() {
       const paymentResponse = checkoutResult.response;
 
       const verificationResponse = await fetch(
-        `${API_PREFIX}/appointments/confirm`,
+        `${API_BASE}/api/appointments/confirm`,
         {
           method: 'POST',
           headers: {

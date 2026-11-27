@@ -3,8 +3,10 @@ import { homeDoctorsStyles, iconSize } from '../assets/dummyStyles';
 import { Link } from 'react-router-dom';
 import { Medal, ChevronRight, MousePointer2 } from 'lucide-react';
 
-// Change this if your backend URL is different.
-const API_BASE = 'http://localhost:3000';
+//  backend URL
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
 // Normalize doctor data received from the backend.
 const normalizeDoctor = (d) => {

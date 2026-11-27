@@ -24,7 +24,7 @@ import { Toaster } from 'react-hot-toast';
 // API CONFIGURATION
 
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 const API = axios.create({
@@ -314,7 +314,7 @@ const AppointmentPage = () => {
     try {
       const headers = await getAuthHeaders();
 
-      const response = await API.get('/appointments/me', {
+      const response = await API.get('/api/appointments/me', {
         headers,
       });
 
@@ -365,7 +365,7 @@ const AppointmentPage = () => {
     try {
       const headers = await getAuthHeaders();
 
-      const response = await API.get('/service-appointments/me', {
+      const response = await API.get('/api/service-appointments/me', {
         headers,
       });
 

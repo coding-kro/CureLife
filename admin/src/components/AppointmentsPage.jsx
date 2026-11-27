@@ -10,7 +10,7 @@ import { BadgeIndianRupee, Calendar, Search } from 'lucide-react';
 
 // API configuration
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 // Format YYYY-MM-DD as 13 Nov 2026
@@ -130,7 +130,7 @@ const AppointmentsPage = () => {
     setError('');
 
     try {
-      const response = await fetch(`${API_BASE}/appointments?limit=200`, {
+      const response = await fetch(`${API_BASE}/api/appointments?limit=200`, {
         method: 'GET',
         credentials: 'include',
         headers: {
@@ -261,7 +261,7 @@ const AppointmentsPage = () => {
 
     try {
       const response = await fetch(
-        `${API_BASE}/appointments/${encodeURIComponent(id)}/cancel`,
+        `${API_BASE}/api/appointments/${encodeURIComponent(id)}/cancel`,
         {
           method: 'POST',
           credentials: 'include',

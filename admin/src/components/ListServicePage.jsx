@@ -13,7 +13,7 @@ import {
 import { serviceListStyles as s } from '../assets/dummyStyles';
 
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 const MONTHS = [
@@ -445,7 +445,10 @@ export default function ListServicePage() {
     setLoading(true);
 
     try {
-      const response = await fetch(`${API_BASE}/services`, getRequestOptions());
+      const response = await fetch(
+        `${API_BASE}/api/services`,
+        getRequestOptions(),
+      );
 
       const body = await response.json().catch(() => null);
 
@@ -503,7 +506,7 @@ export default function ListServicePage() {
 
     try {
       const response = await fetch(
-        `${API_BASE}/services/${service.id}`,
+        `${API_BASE}/api/services/${service.id}`,
         getRequestOptions(),
       );
 
@@ -673,7 +676,7 @@ export default function ListServicePage() {
       }
 
       const response = await fetch(
-        `${API_BASE}/services/${editForm.id}`,
+        `${API_BASE}/api/services/${editForm.id}`,
         getRequestOptions({
           method: 'PUT',
           body: formData,
@@ -714,7 +717,7 @@ export default function ListServicePage() {
 
     try {
       const response = await fetch(
-        `${API_BASE}/services/${id}`,
+        `${API_BASE}/api/services/${id}`,
         getRequestOptions({ method: 'DELETE' }),
       );
 

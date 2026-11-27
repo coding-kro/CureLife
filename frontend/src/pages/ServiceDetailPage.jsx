@@ -12,14 +12,11 @@ import { useAuth } from '@clerk/react';
 import toast, { Toaster } from 'react-hot-toast';
 import { serviceDetailStyles, iconSize } from '../assets/dummyStyles';
 
-const API_BASE_RAW =
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
-const API_BASE = API_BASE_RAW.replace(/\/+$/, '').endsWith('/api')
-  ? API_BASE_RAW.replace(/\/+$/, '')
-  : `${API_BASE_RAW.replace(/\/+$/, '')}/api`;
-
-const SERVICE_APPOINTMENTS_URL = `${API_BASE}/service-appointments`;
+const SERVICE_APPOINTMENTS_URL = `${API_BASE}/api/service-appointments`;
 
 const RAZORPAY_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
 
@@ -300,7 +297,7 @@ export default function ServiceDetail() {
 
       try {
         const response = await fetch(
-          `${API_BASE}/services/${encodeURIComponent(id)}`,
+          `${API_BASE}/api/services/${encodeURIComponent(id)}`,
           {
             method: 'GET',
             headers: {

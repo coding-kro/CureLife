@@ -16,10 +16,10 @@ import { Link } from 'react-router-dom';
 
 // API configuration
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
-const DOCTORS_API = `${API_BASE}/doctors`;
+const DOCTORS_API = `${API_BASE}/api/doctors`;
 
 const getDoctorAvailability = (doctor) => {
   if (typeof doctor.available === 'boolean') {

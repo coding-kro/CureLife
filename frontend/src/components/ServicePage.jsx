@@ -6,7 +6,7 @@ import { ChevronsRight, MousePointer2Off } from 'lucide-react';
 const PlaceholderImg = '/placeholder-service.jpg';
 
 const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
 const ServiceCard = ({ service }) => {
@@ -117,7 +117,7 @@ const ServicePage = ({ previewCount = 9999 }) => {
     setError('');
 
     try {
-      const response = await fetch(`${API_BASE}/services`);
+      const response = await fetch(`${API_BASE}/api/services`);
       const json = await response.json().catch(() => null);
 
       if (!response.ok) {

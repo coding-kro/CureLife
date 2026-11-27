@@ -4,16 +4,10 @@ import { useParams } from 'react-router-dom';
 import { Calendar, Phone, Search, X } from 'lucide-react';
 
 // API configuration
-const getApiBase = () => {
-  const configuredBase =
-    import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
 
-  const cleanBase = configuredBase.replace(/\/+$/, '');
-
-  return cleanBase.endsWith('/api') ? cleanBase : `${cleanBase}/api`;
-};
-
-const API_BASE = getApiBase();
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 const STORAGE_KEY = 'doctorToken_v1';
 
 // Get doctor authentication headers
@@ -398,7 +392,7 @@ const ListPage = () => {
     setError(null);
 
     try {
-      const url = `${API_BASE}/appointments/doctor/${encodeURIComponent(
+      const url = `${API_BASE}/api/appointments/doctor/${encodeURIComponent(
         doctorId,
       )}`;
 
@@ -459,7 +453,7 @@ const ListPage = () => {
     );
 
     try {
-      const res = await fetch(`${API_BASE}/appointments/${id}`, {
+      const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PUT',
         headers: getAuthHeaders(true),
         body: JSON.stringify({ status: backendStatus }),
@@ -527,7 +521,7 @@ const ListPage = () => {
     );
 
     try {
-      const res = await fetch(`${API_BASE}/appointments/${id}`, {
+      const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PUT',
         headers: getAuthHeaders(true),
         body: JSON.stringify({

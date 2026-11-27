@@ -13,13 +13,9 @@ import {
   XCircle,
 } from 'lucide-react';
 
-// Supports VITE_API_URL with or without the /api suffix.
-const configuredApiUrl =
-  import.meta.env.VITE_API_URL ||
-  import.meta.env.VITE_BACKEND_URL ||
-  'http://localhost:3000';
-
-const API_BASE = configuredApiUrl.replace(/\/+$/, '').replace(/\/api$/i, '');
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
 const DOCTORS_API = `${API_BASE}/api/doctors`;
 const PATIENT_COUNT_API = `${API_BASE}/api/appointments/patients/count`;
@@ -166,7 +162,7 @@ const DashboardPage = () => {
           hasToken: Boolean(token),
           tokenLength: token?.length ?? 0,
         });
-        
+
         if (!token) {
           throw new Error(
             'Unable to retrieve your authentication token. Please sign in again.',
