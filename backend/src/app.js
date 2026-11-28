@@ -10,8 +10,8 @@ import { serviceAppointmentRouter } from './routes/serviceAppointment.router.js'
 export const app = express();
 
 const allowedOrigins = [
-  process.env.CLIENT_URL || 'http://localhost:5173',
-  process.env.ADMIN_URL || 'http://localhost:5174',
+  process.env.CLIENT_URL || 'http://localhost:5174',
+  process.env.ADMIN_URL || 'http://localhost:5173',
 ];
 
 // CORS middleware
