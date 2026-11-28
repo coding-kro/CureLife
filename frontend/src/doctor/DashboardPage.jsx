@@ -14,6 +14,19 @@ const API_BASE = (
   import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
+function getDoctorAuthHeaders() {
+  const token = localStorage.getItem('doctorToken_v1');
+
+  if (!token) {
+    throw new Error('Doctor token missing. Please login again.');
+  }
+
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
+}
+
 // date with time
 function parseDateTime(date, time) {
   return new Date(`${date}T${time}:00`);
@@ -171,7 +184,10 @@ export default function DashboardPage() {
       const url = `${basePath}`;
       console.log(url);
 
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: getDoctorAuthHeaders(),
+      });
 
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -238,7 +254,10 @@ export default function DashboardPage() {
     try {
       const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          ...getDoctorAuthHeaders(),
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ status: backendStatus }),
       });
       if (!res.ok) {
@@ -295,7 +314,7 @@ export default function DashboardPage() {
     try {
       const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getDoctorAuthHeaders(),
         body: JSON.stringify({ date: newDate, time: time12 }),
       });
       if (!res.ok) {

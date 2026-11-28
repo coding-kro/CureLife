@@ -115,7 +115,7 @@ export default function EditProfilePage() {
 
   // Public GET route: GET /api/doctors/:id
   const fetchDoctor = async () => {
-    const response = await fetch(`${API_BASE}/api/${id}`);
+    const response = await fetch(`${API_BASE}/api/doctors/${id}`);
 
     const json = await response.json();
 
@@ -385,7 +385,7 @@ export default function EditProfilePage() {
         form.append('imageUrl', doc.imageUrl);
       }
 
-      const response = await fetch(`${API_BASE}/api/${id}`, {
+      const response = await fetch(`${API_BASE}/api/doctors/${id}`, {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${token}`,
