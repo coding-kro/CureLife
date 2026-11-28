@@ -84,13 +84,8 @@ const LoginPage = () => {
       // Store doctor authentication token.
       localStorage.setItem(STORAGE_KEY, token);
 
-      // Notify components listening for token changes.
-      window.dispatchEvent(
-        new StorageEvent('storage', {
-          key: STORAGE_KEY,
-          newValue: token,
-        }),
-      );
+      // Notify components listening for doctor authentication changes.
+      window.dispatchEvent(new Event('doctor-auth-changed'));
 
       toast.success('Login successful! Redirecting...', {
         style: toastStyles.successToast,

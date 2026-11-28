@@ -1,16 +1,18 @@
+
 import { useEffect, useRef, useState } from 'react';
 import { navbarStyles } from '../assets/dummyStyles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Show, SignOutButton, useClerk, UserButton } from '@clerk/react';
+import { Show, useClerk, UserButton } from '@clerk/react';
 import logo from '../assets/public/logo.png';
 import { Key, Menu, User, X } from 'lucide-react';
 
-const Navbar = () => {
-  const STORAGE_KEY = 'doctorToken_v1';
+const STORAGE_KEY = 'doctorToken_v1';
 
+const Navbar = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [showNavbar, setShowNavbar] = useState(true);
   const [lastScrollY, setLastScrollY] = useState(0);
+
   const [isDoctorLoggedIn, setIsDoctorLoggedIn] = useState(() => {
     try {
       return Boolean(localStorage.getItem(STORAGE_KEY));
@@ -24,42 +26,95 @@ const Navbar = () => {
   const clerk = useClerk();
   const navigate = useNavigate();
 
-  // Hide and show  navbar on scroll
+  // Hide and show navbar on scroll
   useEffect(() => {
     const handleScroll = () => {
       const currentScrollY = window.scrollY;
+
       if (currentScrollY > lastScrollY && currentScrollY > 80) {
         setShowNavbar(false);
       } else {
         setShowNavbar(true);
       }
+
       setLastScrollY(currentScrollY);
     };
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+
+    window.addEventListener('scroll', handleScroll, {
+      passive: true,
+    });
+
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+    };
   }, [lastScrollY]);
 
-  // Listen for changes in localStorage to update the isDoctorLoggedIn state
+  // Update doctor authentication state
   useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key === STORAGE_KEY) {
-        setIsDoctorLoggedIn(Boolean(e.newValue));
+    const updateDoctorAuth = () => {
+      try {
+        setIsDoctorLoggedIn(
+          Boolean(localStorage.getItem(STORAGE_KEY)),
+        );
+      } catch {
+        setIsDoctorLoggedIn(false);
       }
     };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
 
-  // Close the mobile menu when clicking outside of it
+    // Changes from another browser tab
+    const handleStorage = (event) => {
+      if (event.key === STORAGE_KEY || event.key === null) {
+        updateDoctorAuth();
+      }
+    };
+
+    // Changes from the current browser tab
+    window.addEventListener(
+      'doctor-auth-changed',
+      updateDoctorAuth,
+    );
+
+    window.addEventListener('storage', handleStorage);
+
+    // Check whenever the route changes
+    updateDoctorAuth();
+
+    return () => {
+      window.removeEventListener(
+        'doctor-auth-changed',
+        updateDoctorAuth,
+      );
+
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [location.pathname]);
+
+  // Close mobile menu when clicking outside
   useEffect(() => {
     const handleClickOutside = (event) => {
-      if (isOpen && navRef.current && !navRef.current.contains(event.target)) {
+      if (
+        isOpen &&
+        navRef.current &&
+        !navRef.current.contains(event.target)
+      ) {
         setIsOpen(false);
       }
     };
+
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+
+    return () => {
+      document.removeEventListener(
+        'mousedown',
+        handleClickOutside,
+      );
+    };
   }, [isOpen]);
+
+  // Close mobile menu on route change
+  useEffect(() => {
+    setIsOpen(false);
+  }, [location.pathname]);
 
   const navItems = [
     { label: 'Home', href: '/' },
@@ -69,16 +124,49 @@ const Navbar = () => {
     { label: 'Contact', href: '/contact' },
   ];
 
+  // Doctor logout — custom JWT authentication
+  const handleDoctorLogout = () => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (error) {
+      console.error('Doctor logout error:', error);
+    }
+
+    setIsDoctorLoggedIn(false);
+    setIsOpen(false);
+
+    window.dispatchEvent(new Event('doctor-auth-changed'));
+
+    navigate('/doctor-admin/login');
+  };
+
+  // Doctor login navigation
+  const handleDoctorLoginNavigation = () => {
+    setIsOpen(false);
+    navigate('/doctor-admin/login');
+  };
+
+  // Patient login — Clerk authentication
+  const handlePatientLogin = () => {
+    setIsOpen(false);
+    clerk.openSignIn();
+  };
+
   return (
     <>
       <div className={navbarStyles.navbarBorder}></div>
+
       <nav
         ref={navRef}
-        className={`${navbarStyles.navbarContainer} ${showNavbar ? navbarStyles.navbarVisible : navbarStyles.navbarHidden}`}
+        className={`${navbarStyles.navbarContainer} ${
+          showNavbar
+            ? navbarStyles.navbarVisible
+            : navbarStyles.navbarHidden
+        }`}
       >
         <div className={navbarStyles.contentWrapper}>
           <div className={navbarStyles.flexContainer}>
-            {/* logo */}
+            {/* Logo */}
             <Link to="/" className={navbarStyles.logoLink}>
               <div className={navbarStyles.logoContainer}>
                 <div className={navbarStyles.logoImageWrapper}>
@@ -89,23 +177,36 @@ const Navbar = () => {
                   />
                 </div>
               </div>
+
               <div className={navbarStyles.logoTextContainer}>
-                <h1 className={navbarStyles.logoTitle}>CureLife</h1>
+                <h1 className={navbarStyles.logoTitle}>
+                  CureLife
+                </h1>
+
                 <p className={navbarStyles.logoSubtitle}>
                   Better Healthcare, Better Life
                 </p>
               </div>
             </Link>
+
+            {/* Desktop Navigation */}
             <div className={navbarStyles.desktopNav}>
               <div className={navbarStyles.navItemsContainer}>
                 {navItems.map((item) => {
-                  const isActive = location.pathname === item.href;
+                  const isActive =
+                    location.pathname === item.href;
 
                   return (
                     <Link
                       key={item.href}
                       to={item.href}
-                      className={`${navbarStyles.navItem} ${isActive ? navbarStyles.navItemActive : navbarStyles.navItemInactive}`}
+                      className={`${
+                        navbarStyles.navItem
+                      } ${
+                        isActive
+                          ? navbarStyles.navItemActive
+                          : navbarStyles.navItemInactive
+                      }`}
                     >
                       {item.label}
                     </Link>
@@ -114,35 +215,61 @@ const Navbar = () => {
               </div>
             </div>
 
-            {/* right side */}
+            {/* Right Side */}
             <div className={navbarStyles.rightContainer}>
+              {/* Patient signed out */}
               <Show when="signed-out">
                 <Link
                   to="/doctor-admin/login"
                   className={navbarStyles.doctorAdminButton}
                 >
-                  <User className={navbarStyles.doctorAdminIcon} />
+                  <User
+                    className={navbarStyles.doctorAdminIcon}
+                  />
+
                   <span className={navbarStyles.doctorAdminText}>
                     Doctor Admin
                   </span>
                 </Link>
-                {/* patient login */}
+
                 <button
-                  onClick={() => clerk.openSignIn()}
+                  onClick={handlePatientLogin}
                   className={navbarStyles.loginButton}
                 >
                   <Key className={navbarStyles.loginIcon} />
                   Login
                 </button>
               </Show>
+
+              {/* Patient signed in */}
               <Show when="signed-in">
                 <UserButton />
               </Show>
 
-              {/* toggle */}
+              {/* Doctor dashboard shortcut */}
+              {isDoctorLoggedIn && (
+                <Link
+                  to="/doctor-admin/dashboard"
+                  className={navbarStyles.doctorAdminButton}
+                >
+                  <User
+                    className={navbarStyles.doctorAdminIcon}
+                  />
+
+                  <span className={navbarStyles.doctorAdminText}>
+                    Dashboard
+                  </span>
+                </Link>
+              )}
+
+              {/* Mobile Toggle */}
               <button
-                onClick={() => setIsOpen(!isOpen)}
+                onClick={() => setIsOpen((prev) => !prev)}
                 className={navbarStyles.mobileToggle}
+                aria-label={
+                  isOpen ? 'Close navigation' : 'Open navigation'
+                }
+                aria-expanded={isOpen}
               >
                 {isOpen ? (
                   <X className={navbarStyles.toggleIcon} />
@@ -153,17 +280,21 @@ const Navbar = () => {
             </div>
           </div>
 
-          {/* Mobile navigations*/}
+          {/* Mobile Navigation */}
           {isOpen && (
             <div className={navbarStyles.mobileMenu}>
-              {navItems.map((item, idx) => {
-                const isActive = location.pathname === item.href;
+              {navItems.map((item) => {
+                const isActive =
+                  location.pathname === item.href;
+
                 return (
                   <Link
-                    key={idx}
+                    key={item.href}
                     to={item.href}
                     onClick={() => setIsOpen(false)}
-                    className={`${navbarStyles.mobileMenuItem} ${
+                    className={`${
+                      navbarStyles.mobileMenuItem
+                    } ${
                       isActive
                         ? navbarStyles.mobileMenuItemActive
                         : navbarStyles.mobileMenuItemInactive
@@ -174,27 +305,43 @@ const Navbar = () => {
                 );
               })}
 
-              <SignOutButton>
+              {/* Doctor Authentication */}
+              {isDoctorLoggedIn ? (
+                <>
+                  <Link
+                    to="/doctor-admin/dashboard"
+                    onClick={() => setIsOpen(false)}
+                    className={navbarStyles.mobileDoctorAdminButton}
+                  >
+                    Doctor Dashboard
+                  </Link>
+
+                  <button
+                    onClick={handleDoctorLogout}
+                    className={navbarStyles.mobileDoctorAdminButton}
+                  >
+                    Doctor Logout
+                  </button>
+                </>
+              ) : (
                 <Link
-                  to="/doctor-admin-login"
-                  className={navbarStyles.mobileDoctorAdminButton}
+                  to="/doctor-admin/login"
                   onClick={() => setIsOpen(false)}
+                  className={navbarStyles.mobileDoctorAdminButton}
                 >
                   Doctor Admin
                 </Link>
+              )}
 
-                <div className={navbarStyles.mobileLoginContainer}>
-                  <button
-                    onClick={() => {
-                      setIsOpen(false);
-                      clerk.openSignIn();
-                    }}
-                    className={navbarStyles.mobileLoginButton}
-                  >
-                    Login
-                  </button>
-                </div>
-              </SignOutButton>
+              {/* Patient Authentication */}
+              <div className={navbarStyles.mobileLoginContainer}>
+                <button
+                  onClick={handlePatientLogin}
+                  className={navbarStyles.mobileLoginButton}
+                >
+                  Patient Login
+                </button>
+              </div>
             </div>
           )}
         </div>
