@@ -23,7 +23,9 @@ import {
   X,
 } from 'lucide-react';
 
-const API_URL = import.meta.env.VITE_API_BASE || 'http://localhost:3000';
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
 const NAV_ITEMS = [
   { to: '/h', label: 'Dashboard', icon: Home },
@@ -161,7 +163,7 @@ const Navbar = () => {
     setAuthAction('sign-out');
 
     try {
-      const response = await fetch(`${API_URL}/api/admin/logout`, {
+      const response = await fetch(`${API_BASE}/api/admin/logout`, {
         method: 'POST',
         credentials: 'include',
       });

@@ -13,7 +13,9 @@ import AddSer from './pages/AddSer';
 import ListService from './pages/ListService';
 import ServiceAppointments from './pages/ServiceAppointments';
 
-const API_URL = import.meta.env.VITE_API_BASE || 'http://localhost:3000/api';
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
 function RequiredAuth({ children }) {
   const [status, setStatus] = useState('loading');
@@ -21,7 +23,7 @@ function RequiredAuth({ children }) {
   useEffect(() => {
     const verifyAdmin = async () => {
       try {
-        const response = await fetch(`${API_URL}/admin/me`, {
+        const response = await fetch(`${API_BASE}/api/admin/me`, {
           method: 'GET',
           credentials: 'include',
         });
