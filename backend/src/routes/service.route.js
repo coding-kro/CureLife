@@ -9,21 +9,29 @@ import {
   deleteServiceController,
 } from '../controllers/service.controller.js';
 
+import { adminAuth } from '../middlewares/adminAuth.js';
+
 const upload = multer({ dest: '/tmp' });
 
 export const serviceRouter = Router();
 
-// Get all services
+// Public routes
 serviceRouter.get('/', getServicesController);
-
-// Get a service by ID
 serviceRouter.get('/:id', getServiceByIdController);
 
-// Create a service
-serviceRouter.post('/', upload.single('image'), createServiceController);
+// Admin-only routes
+serviceRouter.post(
+  '/',
+  adminAuth,
+  upload.single('image'),
+  createServiceController,
+);
 
-// Update a service
-serviceRouter.put('/:id', upload.single('image'), updateServiceController);
+serviceRouter.put(
+  '/:id',
+  adminAuth,
+  upload.single('image'),
+  updateServiceController,
+);
 
-// Delete a service
-serviceRouter.delete('/:id', deleteServiceController);
+serviceRouter.delete('/:id', adminAuth, deleteServiceController);

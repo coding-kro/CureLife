@@ -1,29 +1,25 @@
 import express from 'express';
 import cors from 'cors';
-import { clerkMiddleware } from '@clerk/express';
+import cookieParser from 'cookie-parser';
 
 import { doctorRouter } from './routes/doctor.route.js';
 import { serviceRouter } from './routes/service.route.js';
 import { appointmentRouter } from './routes/appointment.route.js';
 import { serviceAppointmentRouter } from './routes/serviceAppointment.router.js';
+import { adminRouter } from './routes/admin.route.js';
 
 export const app = express();
 
 const allowedOrigins = [
-  process.env.CLIENT_URL || 'http://localhost:5174',
   process.env.ADMIN_URL || 'http://localhost:5173',
+  process.env.CLIENT_URL || 'http://localhost:5174',
 ];
 
 // CORS middleware
 app.use(
   cors({
     origin(origin, callback) {
-      // Allow requests without an Origin header, such as server-to-server calls.
-      if (!origin) {
-        return callback(null, true);
-      }
-
-      if (allowedOrigins.includes(origin)) {
+      if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
 
@@ -35,12 +31,12 @@ app.use(
   }),
 );
 
-// Body parsing middleware
+// Body parsing
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
-// Clerk authentication middleware
-app.use(clerkMiddleware());
+// Parse HTTP-only authentication cookies
+app.use(cookieParser());
 
 // Health check
 app.get('/', (req, res) => {
@@ -55,6 +51,7 @@ app.use('/api/doctors', doctorRouter);
 app.use('/api/services', serviceRouter);
 app.use('/api/appointments', appointmentRouter);
 app.use('/api/service-appointments', serviceAppointmentRouter);
+app.use('/api/admin', adminRouter);
 
 // 404 handler
 app.use((req, res) => {

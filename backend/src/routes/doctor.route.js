@@ -12,10 +12,15 @@ import {
 } from '../controllers/doctor.controller.js';
 
 import { doctorAuth } from '../middlewares/doctorAuth.js';
+import { adminAuth } from '../middlewares/adminAuth.js';
 
 const upload = multer({ dest: '/tmp' });
 
 export const doctorRouter = Router();
+
+// ========================================
+// PUBLIC ROUTES
+// ========================================
 
 // Get all doctors
 doctorRouter.get('/', getDoctorsController);
@@ -26,10 +31,26 @@ doctorRouter.post('/login', doctorLoginController);
 // Get doctor by ID
 doctorRouter.get('/:id', getDoctorByIdController);
 
-// Create doctor
-doctorRouter.post('/', upload.single('image'), createDoctorController);
+// ========================================
+// ADMIN ROUTES
+// ========================================
 
-// Update doctor profile (authenticated doctor only)
+// Create doctor
+doctorRouter.post(
+  '/',
+  adminAuth,
+  upload.single('image'),
+  createDoctorController,
+);
+
+// Delete doctor
+doctorRouter.delete('/:id', adminAuth, deleteDoctorController);
+
+// ========================================
+// DOCTOR ROUTES
+// ========================================
+
+// Update doctor profile
 doctorRouter.put(
   '/:id',
   doctorAuth,
@@ -37,8 +58,5 @@ doctorRouter.put(
   updateDoctorController,
 );
 
-// Toggle doctor availability (authenticated doctor only)
+// Toggle doctor availability
 doctorRouter.post('/:id/toggle-availability', doctorAuth, toggleAvailabity);
-
-// Delete doctor (must be protected by admin authorization middleware)
-doctorRouter.delete('/:id', deleteDoctorController);

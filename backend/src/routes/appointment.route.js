@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { clerkMiddleware } from '@clerk/express';
 
 import {
   cancelAppointmentController,
@@ -14,27 +15,46 @@ import {
 
 import { requireClerkAuth } from '../middlewares/auth.middleware.js';
 import { doctorAuth } from '../middlewares/doctorAuth.js';
+import { adminAuth } from '../middlewares/adminAuth.js';
 
 export const appointmentRouter = Router();
 
-// Patient routes — Clerk authentication
-appointmentRouter.post('/', requireClerkAuth, createAppointmentController);
+// ========================================
+// PATIENT ROUTES — Clerk Authentication
+// ========================================
+
+appointmentRouter.post(
+  '/',
+  clerkMiddleware(),
+  requireClerkAuth,
+  createAppointmentController,
+);
 
 appointmentRouter.get(
   '/me',
+  clerkMiddleware(),
   requireClerkAuth,
   getAppointementsByPatientController,
 );
 
-appointmentRouter.post('/confirm', requireClerkAuth, confirmPaymentController);
+appointmentRouter.post(
+  '/confirm',
+  clerkMiddleware(),
+  requireClerkAuth,
+  confirmPaymentController,
+);
 
 appointmentRouter.post(
   '/:id/cancel',
+  clerkMiddleware(),
   requireClerkAuth,
   cancelAppointmentController,
 );
 
-// Doctor routes — Custom JWT authentication
+// ========================================
+// DOCTOR ROUTES — Doctor JWT Authentication
+// ========================================
+
 appointmentRouter.get(
   '/doctor/:doctorId',
   doctorAuth,
@@ -43,13 +63,16 @@ appointmentRouter.get(
 
 appointmentRouter.put('/:id', doctorAuth, updateAppointementController);
 
-// Admin routes — Clerk authentication
-appointmentRouter.get('/', requireClerkAuth, getAppointementsController);
+// ========================================
+// ADMIN ROUTES — Admin JWT Authentication
+// ========================================
 
-appointmentRouter.get('/stats/summary', requireClerkAuth, getStatsController);
+appointmentRouter.get('/', adminAuth, getAppointementsController);
+
+appointmentRouter.get('/stats/summary', adminAuth, getStatsController);
 
 appointmentRouter.get(
   '/patients/count',
-  requireClerkAuth,
+  adminAuth,
   getRegisterUserCountController,
 );

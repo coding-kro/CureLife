@@ -1,5 +1,7 @@
-import { Routes, Route, Link, Navigate } from 'react-router-dom';
-import { useUser } from '@clerk/react';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+
+import AdminLogin from './pages/AdminLogin';
 
 import Hero from './pages/Hero';
 import Home from './pages/Home';
@@ -11,40 +13,50 @@ import AddSer from './pages/AddSer';
 import ListService from './pages/ListService';
 import ServiceAppointments from './pages/ServiceAppointments';
 
-function RequiredAuth({ children }) {
-  const { isLoaded, isSignedIn } = useUser();
+const API_URL = import.meta.env.VITE_API_BASE || 'http://localhost:3000/api';
 
-  // Wait until Clerk finishes loading the session.
-  if (!isLoaded) {
+function RequiredAuth({ children }) {
+  const [status, setStatus] = useState('loading');
+
+  useEffect(() => {
+    const verifyAdmin = async () => {
+      try {
+        const response = await fetch(`${API_URL}/admin/me`, {
+          method: 'GET',
+          credentials: 'include',
+        });
+
+        if (!response.ok) {
+          setStatus('unauthorized');
+          return;
+        }
+
+        const data = await response.json();
+
+        setStatus(data.success ? 'authenticated' : 'unauthorized');
+      } catch (error) {
+        console.error('Admin authentication check failed:', error);
+        setStatus('unauthorized');
+      }
+    };
+
+    verifyAdmin();
+  }, []);
+
+  if (status === 'loading') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-linear-to-b from-emerald-50 via-green-50 to-emerald-100">
         <div
           className="h-10 w-10 animate-spin rounded-full border-4 border-emerald-200 border-t-emerald-600"
           role="status"
-          aria-label="Checking authentication"
+          aria-label="Checking Admin authentication"
         />
       </div>
     );
   }
 
-  // Redirect signed-out users to the home page.
-  if (!isSignedIn) {
-    return (
-      <div className="min-h-screen font-mono flex items-center justify-center bg-linear-to-b from-emerald-50 via-green-50 to-emerald-100 px-4">
-        <div className="text-center">
-          <p className="text-emerald-800 font-semibold text-lg sm:text-2xl mb-4 animate-fade-in">
-            Please sign in to view this page
-          </p>
-
-          <Link
-            to="/"
-            className="inline-block px-4 py-2 text-sm rounded-full bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 hover:shadow-md transition-all duration-300 ease-in-out animate-bounce-subtle"
-          >
-            HOME
-          </Link>
-        </div>
-      </div>
-    );
+  if (status === 'unauthorized') {
+    return <Navigate to="/" replace />;
   }
 
   return children;
@@ -53,15 +65,10 @@ function RequiredAuth({ children }) {
 const App = () => {
   return (
     <Routes>
-      <Route
-        path="/"
-        element={
-          // <RequiredAuth>
-          <Hero role="admin" />
-          // </RequiredAuth>
-        }
-      />
+      {/* Admin login */}
+      <Route path="/" element={<AdminLogin />} />
 
+      {/* Protected Admin dashboard */}
       <Route
         path="/h"
         element={
@@ -134,7 +141,7 @@ const App = () => {
         }
       />
 
-      {/* Unknown routes return to the dashboard. */}
+      {/* Unknown routes */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

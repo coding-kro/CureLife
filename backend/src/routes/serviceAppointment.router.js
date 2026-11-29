@@ -13,58 +13,62 @@ import {
 } from '../controllers/serviceAppointment.controller.js';
 
 import { requireClerkAuth } from '../middlewares/auth.middleware.js';
+import { adminAuth } from '../middlewares/adminAuth.js';
 
 export const serviceAppointmentRouter = Router();
 
-// Initialize Clerk authentication for this router.
-serviceAppointmentRouter.use(clerkMiddleware());
+// ========================================
+// PATIENT ROUTES — Clerk Authentication
+// ========================================
 
-// Patient routes
 serviceAppointmentRouter.post(
   '/',
+  clerkMiddleware(),
   requireClerkAuth,
   createServiceAppointmentController,
 );
 
 serviceAppointmentRouter.post(
   '/confirm',
+  clerkMiddleware(),
   requireClerkAuth,
   confirmServicePaymentController,
 );
 
 serviceAppointmentRouter.get(
   '/me',
+  clerkMiddleware(),
   requireClerkAuth,
   getServicesAppointementsByPatient,
 );
 
 serviceAppointmentRouter.post(
   '/:id/cancel',
+  clerkMiddleware(),
   requireClerkAuth,
   cancelServiceAppointmentsController,
 );
 
-// Admin routes
+// ========================================
+// ADMIN ROUTES — Admin JWT Authentication
+// ========================================
+
 serviceAppointmentRouter.get(
   '/stats/summary',
-  requireClerkAuth,
+  adminAuth,
   getServiceAppointmentsStatsController,
 );
 
-serviceAppointmentRouter.get(
-  '/',
-  requireClerkAuth,
-  getServiceAppointmentsController,
-);
+serviceAppointmentRouter.get('/', adminAuth, getServiceAppointmentsController);
 
 serviceAppointmentRouter.put(
   '/:id',
-  requireClerkAuth,
+  adminAuth,
   updateServiceAppointmentController,
 );
 
 serviceAppointmentRouter.get(
   '/:id',
-  requireClerkAuth,
+  adminAuth,
   getServiceAppointmentByIdController,
 );

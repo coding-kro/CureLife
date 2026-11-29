@@ -4,10 +4,17 @@ import { connectDB } from './src/config/db.js';
 
 const PORT = process.env.PORT || 3000;
 
-// db connection
-connectDB();
+const startServer = async () => {
+  try {
+    await connectDB();
 
-// start server
-app.listen(PORT, () => {
-  console.log(`Server is running on  http://localhost:${PORT}`);
-});
+    app.listen(PORT, () => {
+      console.log(`Server is running on http://localhost:${PORT}`);
+    });
+  } catch (error) {
+    console.error('Failed to start server:', error);
+    process.exit(1);
+  }
+};
+
+startServer();
