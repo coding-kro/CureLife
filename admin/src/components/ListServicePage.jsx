@@ -405,15 +405,9 @@ export default function ListServicePage() {
   const todayISO = getTodayISO();
 
   const getRequestOptions = useCallback((options = {}) => {
-    const token = localStorage.getItem('authToken');
-
     return {
       credentials: 'include',
       ...options,
-      headers: {
-        ...(options.headers || {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     };
   }, []);
 
