@@ -412,12 +412,6 @@ const AddPage = () => {
 
       const doctor = data?.data;
 
-      if (data?.token) {
-        // Retained for compatibility with your current doctor-login flow.
-        // Do not store an admin session token here.
-        localStorage.setItem('token', data.token);
-      }
-
       const doctorCard = {
         ...doctor,
         id: doctor?.id || doctor?._id || `doctor-${Date.now()}`,
