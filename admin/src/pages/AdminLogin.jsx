@@ -4,7 +4,9 @@ import { Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from 'lucide-react';
 
 import logoImg from '../assets/logo.png';
 
-const API_URL = import.meta.env.VITE_API_BASE || 'http://localhost:3000';
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
 const AdminLogin = () => {
   const navigate = useNavigate();
@@ -41,7 +43,7 @@ const AdminLogin = () => {
       setLoading(true);
       setError('');
 
-      const response = await fetch(`${API_URL}/api/admin/login`, {
+      const response = await fetch(`${API_BASE}/api/admin/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
