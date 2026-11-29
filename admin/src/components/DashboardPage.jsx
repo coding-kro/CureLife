@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useAuth } from '@clerk/react';
 
 import { dashboardStyles as s } from '../assets/dummyStyles';
 
@@ -135,8 +134,6 @@ function normalizeDoctor(doc, index) {
 }
 
 const DashboardPage = () => {
-  const { getToken, isLoaded: authLoaded, isSignedIn } = useAuth();
-
   const [doctors, setDoctors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -148,32 +145,15 @@ const DashboardPage = () => {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
 
-  // Load doctors only after Clerk has loaded and the user is signed in.
+  // Load doctors using the Admin HTTP-only cookie.
   useEffect(() => {
-    if (!authLoaded || !isSignedIn) return;
-
     const controller = new AbortController();
 
     async function loadDoctors() {
       try {
-        const token = await getToken();
-
-        console.log('Patient count auth check:', {
-          hasToken: Boolean(token),
-          tokenLength: token?.length ?? 0,
-        });
-
-        if (!token) {
-          throw new Error(
-            'Unable to retrieve your authentication token. Please sign in again.',
-          );
-        }
-
         const response = await fetch(`${DOCTORS_API}?limit=200`, {
           method: 'GET',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          credentials: 'include',
           signal: controller.signal,
         });
 
@@ -214,35 +194,17 @@ const DashboardPage = () => {
     loadDoctors();
 
     return () => controller.abort();
-  }, [authLoaded, isSignedIn, getToken]);
+  }, []);
 
-  // Load registered-patient count without synchronous state updates
-  // inside the effect's initial authentication checks.
+  // Load registered-patient count using the Admin HTTP-only cookie.
   useEffect(() => {
-    if (!authLoaded || !isSignedIn) return;
-
     const controller = new AbortController();
 
     async function loadPatientCount() {
       try {
-        const token = await getToken();
-
-        console.log('Patient count auth check:', {
-          hasToken: Boolean(token),
-          tokenLength: token?.length ?? 0,
-        });
-
-        if (!token) {
-          throw new Error(
-            'Unable to retrieve your authentication token. Please sign in again.',
-          );
-        }
-
         const response = await fetch(PATIENT_COUNT_API, {
           method: 'GET',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          credentials: 'include',
           signal: controller.signal,
         });
 
@@ -296,30 +258,18 @@ const DashboardPage = () => {
     loadPatientCount();
 
     return () => controller.abort();
-  }, [authLoaded, isSignedIn, getToken]);
+  }, []);
 
-  // Derive authentication-related UI rather than setting state in effects.
-  const displayedPatientCount = !authLoaded
+  // Display loading and error states.
+  const displayedPatientCount = patientCountLoading
     ? 'Loading...'
-    : !isSignedIn
-      ? '—'
-      : patientCountLoading
-        ? 'Loading...'
-        : (patientCount ?? '—');
+    : (patientCount ?? '—');
 
-  const displayedPatientCountError = !authLoaded
-    ? ''
-    : !isSignedIn
-      ? 'Please sign in to view the registered-patient count.'
-      : patientCountError;
+  const displayedPatientCountError = patientCountError;
 
-  const displayedDoctorError = !authLoaded
-    ? ''
-    : !isSignedIn
-      ? 'Please sign in to load dashboard data.'
-      : error;
+  const displayedDoctorError = error;
 
-  const displayedDoctorLoading = !authLoaded || (isSignedIn && loading);
+  const displayedDoctorLoading = loading;
 
   // Calculate dashboard totals.
   const totals = useMemo(
