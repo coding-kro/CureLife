@@ -127,21 +127,12 @@ function ServiceDashboard({ services: servicesProp = null }) {
 
   // Build API request options
   const buildFetchOptions = useCallback(() => {
-    const headers = {
-      'Content-Type': 'application/json',
-    };
-
-    // Include a Bearer token if your admin authentication uses one.
-    const token = localStorage.getItem('authToken');
-
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
     return {
       method: 'GET',
       credentials: 'include',
-      headers,
+      headers: {
+        'Content-Type': 'application/json',
+      },
     };
   }, []);
 
