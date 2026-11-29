@@ -455,15 +455,9 @@ const ServiceAppointmentsPage = () => {
   const [statusFilter, setStatusFilter] = useState('');
 
   const getRequestOptions = useCallback((options = {}) => {
-    const token = localStorage.getItem('authToken');
-
     return {
       credentials: 'include',
       ...options,
-      headers: {
-        ...(options.headers || {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
     };
   }, []);
 
