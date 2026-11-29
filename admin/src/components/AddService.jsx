@@ -94,21 +94,12 @@ const AddService = ({ serviceId }) => {
     String(i + 1),
   );
 
-  // API headers. Do not manually set Content-Type for FormData.
+  // Admin authentication uses an HTTP-only cookie.
   function getRequestOptions() {
-    const headers = {};
-    const token = localStorage.getItem('authToken');
-
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
     return {
       credentials: 'include',
-      headers,
     };
   }
-
   function showToast(type, title, message) {
     setToast({ type, title, message });
 
