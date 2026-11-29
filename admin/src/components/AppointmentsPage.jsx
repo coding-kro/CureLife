@@ -108,10 +108,6 @@ function extractAppointments(body) {
 }
 
 const AppointmentsPage = () => {
-  // This controls presentation only.
-  // Actual admin authorization MUST be enforced by the backend.
-  const isAdmin = true;
-
   const [appointments, setAppointments] = useState([]);
 
   const [loading, setLoading] = useState(true);
@@ -498,33 +494,31 @@ const AppointmentsPage = () => {
 
                     {/* Admin action */}
                     <div className="flex items-center gap-2">
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => adminCancelAppointment(appointment.id)}
-                          title={
-                            isCompleted
-                              ? 'Cannot cancel a completed appointment'
-                              : isCancelled
-                                ? 'Already cancelled'
-                                : 'Cancel this appointment'
-                          }
-                          disabled={isDisabled || Boolean(cancellingId)}
-                          aria-disabled={isDisabled || Boolean(cancellingId)}
-                          className={pageStyles.cancelButton(
-                            isDisabled || Boolean(cancellingId),
-                            isCompleted,
-                          )}
-                        >
-                          {isCancelling
-                            ? 'Cancelling...'
-                            : isCompleted
-                              ? 'Completed'
-                              : isCancelled
-                                ? 'Admin Cancelled'
-                                : 'Admin Cancel'}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => adminCancelAppointment(appointment.id)}
+                        title={
+                          isCompleted
+                            ? 'Cannot cancel a completed appointment'
+                            : isCancelled
+                              ? 'Already cancelled'
+                              : 'Cancel this appointment'
+                        }
+                        disabled={isDisabled || Boolean(cancellingId)}
+                        aria-disabled={isDisabled || Boolean(cancellingId)}
+                        className={pageStyles.cancelButton(
+                          isDisabled || Boolean(cancellingId),
+                          isCompleted,
+                        )}
+                      >
+                        {isCancelling
+                          ? 'Cancelling...'
+                          : isCompleted
+                            ? 'Completed'
+                            : isCancelled
+                              ? 'Admin Cancelled'
+                              : 'Admin Cancel'}
+                      </button>
                     </div>
                   </div>
                 </div>
