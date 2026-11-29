@@ -14,5 +14,5 @@ export const adminRouter = Router();
 adminRouter.post('/login', adminLoginController);
 
 // Protected routes
-adminRouter.post('/logout', adminAuth, adminLogoutController);
+adminRouter.post('/logout', adminLogoutController);
 adminRouter.get('/me', adminAuth, getAdminProfileController);

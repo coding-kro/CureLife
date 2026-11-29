@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { useClerk, useUser } from '@clerk/react';
+const API_URL = import.meta.env.VITE_API_BASE || 'http://localhost:3000';
 
 const NAV_ITEMS = [
   { to: '/h', label: 'Dashboard', icon: Home },
@@ -65,9 +65,6 @@ const Navbar = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const clerk = useClerk();
-  const { isLoaded: userLoaded, isSignedIn } = useUser();
-
   // Move the sliding indicator to the active navigation item.
   const moveIndicator = useCallback(() => {
     const container = navInnerRef.current;
@@ -101,7 +98,7 @@ const Navbar = () => {
     return () => window.clearTimeout(timeoutId);
   }, [location.pathname, moveIndicator]);
 
-  // Keep the indicator aligned during scrolling, resizing and layout changes.
+  // Keep the indicator aligned during scrolling and resizing.
   useEffect(() => {
     const container = navInnerRef.current;
 
@@ -157,89 +154,49 @@ const Navbar = () => {
     };
   }, [open]);
 
-  // Open Clerk's sign-in interface.
-  const handleOpenSignIn = async () => {
-    if (authAction || !userLoaded) return;
-
-    if (typeof clerk.openSignIn !== 'function') {
-      console.error(
-        'Clerk sign-in is unavailable. Check your ClerkProvider configuration and SDK version.',
-      );
-      return;
-    }
-
-    setAuthAction('sign-in');
-
-    try {
-      await clerk.openSignIn();
-    } catch (error) {
-      console.error('Unable to open Clerk sign-in:', error);
-    } finally {
-      setAuthAction(null);
-    }
-  };
-
-  // Sign out and return to the application's home route.
+  // Admin logout using the custom HTTP-only JWT cookie.
   const handleSignOut = async () => {
-    if (authAction || !userLoaded) return;
+    if (authAction) return;
 
     setAuthAction('sign-out');
 
     try {
-      await clerk.signOut();
+      const response = await fetch(`${API_URL}/api/admin/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Unable to logout.');
+      }
+
       setOpen(false);
       navigate('/', { replace: true });
     } catch (error) {
-      console.error('Sign out failed:', error);
+      console.error('Admin logout failed:', error);
+      alert(error.message || 'Logout failed. Please try again.');
     } finally {
       setAuthAction(null);
     }
   };
 
+  // Render logout button for desktop and mobile.
   const renderAuthButton = (mobile = false) => {
-    if (!userLoaded) {
-      return (
-        <button
-          type="button"
-          disabled
-          className={mobile ? ns.mobileLoginButton : ns.loginButton}
-        >
-          Loading...
-        </button>
-      );
-    }
-
-    if (isSignedIn) {
-      return (
-        <button
-          type="button"
-          onClick={handleSignOut}
-          disabled={Boolean(authAction)}
-          aria-label="Sign out of CureLife admin"
-          className={
-            mobile
-              ? ns.mobileSignOutButton
-              : `${ns.signOutButton} ${ns.cursorPointer}`
-          }
-        >
-          {authAction === 'sign-out' ? 'Signing Out...' : 'Sign Out'}
-        </button>
-      );
-    }
-
     return (
       <button
         type="button"
-        onClick={handleOpenSignIn}
+        onClick={handleSignOut}
         disabled={Boolean(authAction)}
-        aria-label="Sign in to CureLife admin"
+        aria-label="Sign out of CureLife Admin"
         className={
           mobile
-            ? `${ns.mobileLoginButton} ${ns.cursorPointer}`
-            : `${ns.loginButton} ${ns.cursorPointer}`
+            ? `${ns.mobileSignOutButton} ${ns.cursorPointer}`
+            : `${ns.signOutButton} ${ns.cursorPointer}`
         }
       >
-        {authAction === 'sign-in' ? 'Opening...' : 'Login'}
+        {authAction === 'sign-out' ? 'Signing Out...' : 'Sign Out'}
       </button>
     );
   };
@@ -251,9 +208,9 @@ const Navbar = () => {
           {/* Logo */}
           <div className={ns.logoContainer}>
             <Link
-              to="/"
+              to="/h"
               className="flex items-center"
-              aria-label="CureLife home"
+              aria-label="CureLife dashboard"
             >
               <img src={logoImg} alt="CureLife logo" className={ns.logoImage} />
 
@@ -299,7 +256,7 @@ const Navbar = () => {
             </div>
           </div>
 
-          {/* Desktop authentication and mobile menu toggle */}
+          {/* Desktop logout and mobile menu toggle */}
           <div className={ns.rightContainer}>
             <div className="hidden lg:flex items-center gap-2">
               {renderAuthButton()}
