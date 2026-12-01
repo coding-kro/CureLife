@@ -1,27 +1,50 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { listPageStyles } from '../assets/dummyStyles';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Calendar, Phone, Search, X } from 'lucide-react';
 
 // API configuration
-
 const API_BASE = (
   import.meta.env.VITE_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
+
 const STORAGE_KEY = 'doctorToken_v1';
 
-// Get doctor authentication headers
+// Doctor authentication helpers
 const getAuthHeaders = (includeContentType = false) => {
   const token = localStorage.getItem(STORAGE_KEY);
+
+  if (!token) {
+    const error = new Error(
+      'Doctor authentication required. Please sign in again.',
+    );
+    error.status = 401;
+    throw error;
+  }
 
   return {
     ...(includeContentType && {
       'Content-Type': 'application/json',
     }),
-    ...(token && {
-      Authorization: `Bearer ${token}`,
-    }),
+    Authorization: `Bearer ${token}`,
   };
+};
+
+const createApiError = (message, status) => {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+};
+
+const handleAuthError = (error, navigate) => {
+  if (error?.status !== 401) return false;
+
+  localStorage.removeItem(STORAGE_KEY);
+  window.dispatchEvent(new Event('doctor-auth-changed'));
+
+  navigate('/doctor-admin/login', { replace: true });
+
+  return true;
 };
 
 // Helper functions
@@ -378,6 +401,7 @@ const ListPage = () => {
   const [error, setError] = useState(null);
 
   const { id: doctorId } = useParams();
+  const navigate = useNavigate();
 
   // Fetch appointments
   const fetchAppointments = useCallback(async () => {
@@ -401,15 +425,21 @@ const ListPage = () => {
         headers: getAuthHeaders(),
       });
 
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => ({}));
 
-        throw new Error(
-          body?.message || `Failed to fetch appointments (${res.status})`,
+      if (res.status === 401) {
+        throw createApiError(
+          body?.message || 'Your session has expired. Please sign in again.',
+          401,
         );
       }
 
-      const body = await res.json();
+      if (!res.ok) {
+        throw createApiError(
+          body?.message || `Failed to fetch appointments (${res.status})`,
+          res.status,
+        );
+      }
 
       const list = Array.isArray(body.appointments)
         ? body.appointments
@@ -424,12 +454,15 @@ const ListPage = () => {
       setAppointments(normalized);
     } catch (err) {
       console.error('fetchAppointments:', err);
+
+      if (handleAuthError(err, navigate)) return;
+
       setError(err.message || 'Failed to load appointments');
       setAppointments([]);
     } finally {
       setLoading(false);
     }
-  }, [doctorId]);
+  }, [doctorId, navigate]);
 
   useEffect(() => {
     fetchAppointments();
@@ -459,15 +492,22 @@ const ListPage = () => {
         body: JSON.stringify({ status: backendStatus }),
       });
 
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => ({}));
 
-        throw new Error(
-          body?.message || `Status update failed (${res.status})`,
+      if (res.status === 401) {
+        throw createApiError(
+          body?.message || 'Your session has expired. Please sign in again.',
+          401,
         );
       }
 
-      const body = await res.json();
+      if (!res.ok) {
+        throw createApiError(
+          body?.message || `Status update failed (${res.status})`,
+          res.status,
+        );
+      }
+
       const updated = body.appointment || body;
 
       setAppointments((prev) =>
@@ -489,6 +529,8 @@ const ListPage = () => {
       setAppointments((prev) =>
         prev.map((p) => (p.id === id ? { ...p, status: appt.status } : p)),
       );
+
+      if (handleAuthError(err, navigate)) return;
 
       setError(err.message || 'Failed to update status');
     }
@@ -530,13 +572,22 @@ const ListPage = () => {
         }),
       });
 
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => ({}));
 
-        throw new Error(body?.message || `Reschedule failed (${res.status})`);
+      if (res.status === 401) {
+        throw createApiError(
+          body?.message || 'Your session has expired. Please sign in again.',
+          401,
+        );
       }
 
-      const body = await res.json();
+      if (!res.ok) {
+        throw createApiError(
+          body?.message || `Reschedule failed (${res.status})`,
+          res.status,
+        );
+      }
+
       const updated = body.appointment || body;
 
       setAppointments((prev) =>
@@ -555,7 +606,10 @@ const ListPage = () => {
       );
     } catch (err) {
       console.error('rescheduleRemote:', err);
-      setError(err.message || 'Failed to reschedule — reloading');
+
+      if (handleAuthError(err, navigate)) return;
+
+      setError(err.message || 'Failed to reschedule. Reloading appointments.');
 
       // Restore actual server data
       await fetchAppointments();
