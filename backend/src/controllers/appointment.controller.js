@@ -284,7 +284,15 @@ export const createAppointmentController = async (req, res) => {
       });
     }
 
-    if (doctor.availability && doctor.availability !== 'Available') {
+    // Supports both boolean and string availability formats.
+    const availability = doctor.availability;
+
+    const doctorUnavailable =
+      availability === false ||
+      (typeof availability === 'string' &&
+        availability.toLowerCase() !== 'available');
+
+    if (doctorUnavailable) {
       return res.status(400).json({
         success: false,
         message: 'This doctor is currently unavailable',
@@ -587,7 +595,7 @@ export const confirmPaymentController = async (req, res) => {
       });
     }
 
-    // Atomic update prevents two concurrent confirmations
+    // Atomic update prevents concurrent confirmations
     // from overwriting each other's payment details.
     const updatedAppointment = await appointmentModel.findOneAndUpdate(
       {
@@ -599,19 +607,22 @@ export const confirmPaymentController = async (req, res) => {
       },
       {
         $set: {
+          // paidAt belongs to the appointment root level.
+          paidAt: new Date(),
+
           'payment.status': 'Paid',
           'payment.method': 'Online',
           'payment.providerId': razorpay_payment_id,
-          'payment.paidAt': new Date(),
           'payment.meta': {
             ...getPaymentMeta(appointment.payment),
             razorpayOrderId: razorpay_order_id,
             razorpayPaymentId: razorpay_payment_id,
           },
+
           status: 'Confirmed',
         },
       },
-      { new: true },
+      { new: true, runValidators: true },
     );
 
     if (!updatedAppointment) {
