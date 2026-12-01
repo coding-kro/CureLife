@@ -32,13 +32,12 @@ const DoctorNavbar = () => {
   ];
 
   const handleLogout = () => {
-    // Remove the doctor's authentication token.
     localStorage.removeItem(STORAGE_KEY);
 
-    // Close mobile menu.
+    window.dispatchEvent(new Event('doctor-auth-changed'));
+
     setOpen(false);
 
-    // Redirect to doctor login page.
     navigate('/doctor-admin/login', { replace: true });
   };
 
