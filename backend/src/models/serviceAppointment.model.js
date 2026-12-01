@@ -92,7 +92,6 @@ const serviceAppointmentSchema = new Schema(
       type: Number,
       required: [true, 'Appointment minute is required'],
       min: [0, 'Minute must be between 0 and 59'],
-      max: [59, 'Minute must be between 0 and 59'],
     },
 
     ampm: {
@@ -166,11 +165,23 @@ const serviceAppointmentSchema = new Schema(
         default: null,
       },
 
+      // Razorpay order ID
       sessionId: {
         type: String,
         default: '',
         trim: true,
-        index: true,
+      },
+
+      // Payment attempt tracking
+      attempts: {
+        type: Number,
+        default: 0,
+        min: 0,
+      },
+
+      lastAttemptAt: {
+        type: Date,
+        default: null,
       },
 
       meta: {
@@ -184,15 +195,39 @@ const serviceAppointmentSchema = new Schema(
   },
 );
 
-// Common appointment lookup indexes
-serviceAppointmentSchema.index({ date: 1, status: 1 });
+// Patient appointment history
+serviceAppointmentSchema.index({
+  createdBy: 1,
+  createdAt: -1,
+});
+
+// Appointment lookup by date and status
+serviceAppointmentSchema.index({
+  date: 1,
+  status: 1,
+});
+
+// Service slot lookup
 serviceAppointmentSchema.index({
   serviceId: 1,
   date: 1,
   hour: 1,
   minute: 1,
   ampm: 1,
+  status: 1,
 });
+
+// Prevent a non-empty Razorpay order ID from being
+// associated with more than one service appointment.
+serviceAppointmentSchema.index(
+  { 'payment.sessionId': 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      'payment.sessionId': { $gt: '' },
+    },
+  },
+);
 
 export const serviceAppointmentModel = mongoose.model(
   'ServiceAppointment',
