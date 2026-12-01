@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Clock,
@@ -28,36 +28,61 @@ const loadRazorpayScript = async () => {
 
   let script = document.querySelector(`script[src="${RAZORPAY_SCRIPT_URL}"]`);
 
-  if (!script) {
-    script = document.createElement('script');
-    script.src = RAZORPAY_SCRIPT_URL;
-    script.async = true;
-    document.body.appendChild(script);
+  if (script?.dataset.loaded === 'true' && !window.Razorpay) {
+    throw new Error('Razorpay Checkout failed to initialize. Please refresh.');
   }
 
   return new Promise((resolve, reject) => {
-    if (window.Razorpay) {
-      resolve(true);
-      return;
+    let settled = false;
+
+    const finish = (error = null) => {
+      if (settled) return;
+
+      settled = true;
+      clearTimeout(timeout);
+
+      if (error) {
+        reject(error);
+        return;
+      }
+
+      if (window.Razorpay) {
+        resolve(true);
+      } else {
+        reject(new Error('Razorpay Checkout could not be initialized.'));
+      }
+    };
+
+    const timeout = setTimeout(() => {
+      finish(new Error('Razorpay Checkout loading timed out.'));
+    }, 15000);
+
+    if (!script) {
+      script = document.createElement('script');
+      script.src = RAZORPAY_SCRIPT_URL;
+      script.async = true;
     }
 
     script.addEventListener(
       'load',
       () => {
-        if (window.Razorpay) {
-          resolve(true);
-        } else {
-          reject(new Error('Razorpay Checkout could not be initialized.'));
-        }
+        script.dataset.loaded = 'true';
+        finish();
       },
       { once: true },
     );
 
     script.addEventListener(
       'error',
-      () => reject(new Error('Unable to load Razorpay Checkout.')),
+      () => {
+        finish(new Error('Unable to load Razorpay Checkout.'));
+      },
       { once: true },
     );
+
+    if (!document.querySelector(`script[src="${RAZORPAY_SCRIPT_URL}"]`)) {
+      document.body.appendChild(script);
+    }
   });
 };
 
@@ -134,7 +159,6 @@ const transformServiceShape = (doc) => {
       }
     });
   } else if (Array.isArray(rawSlots)) {
-    // Supports older service records where slots are a single array.
     (Array.isArray(doc.dates) ? doc.dates : []).forEach((date) => {
       const normalizedDate = normalizeDate(date);
 
@@ -152,7 +176,7 @@ const transformServiceShape = (doc) => {
     ),
   ].sort();
 
-  // Include any future slot dates even if they are not in doc.dates.
+  // Include future slot dates even if they are not in doc.dates.
   Object.keys(slotsMap).forEach((date) => {
     if (date >= getToday() && !dates.includes(date)) {
       dates.push(date);
@@ -190,30 +214,51 @@ const getApiError = (json, status) => {
 // Open Razorpay and return the payment response.
 const openRazorpayCheckout = (options) => {
   return new Promise((resolve, reject) => {
-    const razorpay = new window.Razorpay({
-      ...options,
+    let settled = false;
 
-      handler: (response) => {
-        resolve(response);
-      },
+    const finish = (callback, value) => {
+      if (settled) return;
 
-      modal: {
-        ondismiss: () => {
-          resolve(null);
+      settled = true;
+      callback(value);
+    };
+
+    try {
+      const razorpay = new window.Razorpay({
+        ...options,
+
+        handler: (response) => {
+          finish(resolve, response);
         },
-      },
-    });
 
-    razorpay.on('payment.failed', (response) => {
-      reject(
-        new Error(
-          response?.error?.description || 'Payment failed. Please try again.',
-        ),
-      );
-    });
+        modal: {
+          ondismiss: () => {
+            finish(resolve, null);
+          },
+        },
+      });
 
-    razorpay.open();
+      razorpay.on('payment.failed', (response) => {
+        finish(
+          reject,
+          new Error(
+            response?.error?.description || 'Payment failed. Please try again.',
+          ),
+        );
+      });
+
+      razorpay.open();
+    } catch (error) {
+      finish(reject, error);
+    }
   });
+};
+
+// Check whether the backend has confirmed payment.
+const isPaymentConfirmed = (json) => {
+  return (
+    json?.success === true && json?.appointment?.payment?.status === 'Paid'
+  );
 };
 
 export default function ServiceDetail() {
@@ -221,6 +266,8 @@ export default function ServiceDetail() {
   const navigate = useNavigate();
 
   const { isSignedIn, getToken } = useAuth();
+
+  const submittingRef = useRef(false);
 
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedTime, setSelectedTime] = useState('');
@@ -240,6 +287,10 @@ export default function ServiceDetail() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+
+  // Retain the successful Razorpay response if backend verification fails.
+  // This lets the patient retry verification without paying again.
+  const [pendingVerification, setPendingVerification] = useState(null);
 
   const isValidMobile = (value) => /^\d{10}$/.test(value);
 
@@ -280,6 +331,10 @@ export default function ServiceDetail() {
       missing.push('Appointment time');
     }
 
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      missing.push('Valid email address');
+    }
+
     return missing;
   };
 
@@ -313,7 +368,7 @@ export default function ServiceDetail() {
           throw new Error(getApiError(json, response.status));
         }
 
-        const doc = json?.data || json?.service || json?.data?.service || json;
+        const doc = json?.data?.service || json?.data || json?.service || json;
 
         if (!doc || typeof doc !== 'object') {
           throw new Error('Service details were not found.');
@@ -354,9 +409,69 @@ export default function ServiceDetail() {
     };
   }, [id]);
 
+  // Verify payment using the backend.
+  const verifyPaymentOnServer = async (paymentResponse, headers) => {
+    const response = await fetch(`${SERVICE_APPOINTMENTS_URL}/confirm`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        razorpay_order_id: paymentResponse.razorpay_order_id,
+        razorpay_payment_id: paymentResponse.razorpay_payment_id,
+        razorpay_signature: paymentResponse.razorpay_signature,
+      }),
+    });
+
+    const json = await response.json().catch(() => null);
+
+    if (!response.ok || !isPaymentConfirmed(json)) {
+      throw new Error(
+        json?.message || 'Payment verification could not be completed.',
+      );
+    }
+
+    return json;
+  };
+
+  // Retry server verification without creating another appointment/order.
+  const handleRetryVerification = async () => {
+    if (!pendingVerification || submittingRef.current) return;
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    setSubmitError('');
+
+    try {
+      await verifyPaymentOnServer(
+        pendingVerification.paymentResponse,
+        pendingVerification.headers,
+      );
+
+      setPendingVerification(null);
+
+      toast.success('Payment verified! Appointment confirmed.');
+
+      navigate('/appointments?payment_status=Paid', {
+        replace: true,
+      });
+    } catch (error) {
+      console.error('Payment verification retry error:', error);
+
+      setSubmitError(
+        'We received your payment response, but the server has not confirmed your appointment yet. Please retry verification. Do not make another payment.',
+      );
+
+      toast.error('Payment verification is still pending.');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
   // Submit booking.
   const handleSubmit = async (event) => {
     event?.preventDefault();
+
+    if (submittingRef.current) return;
 
     setSubmitError('');
     setSuccessMessage('');
@@ -385,7 +500,17 @@ export default function ServiceDetail() {
       return;
     }
 
+    if (pendingVerification) {
+      setSubmitError(
+        'A previous payment is awaiting verification. Please retry verification instead of creating another booking.',
+      );
+      return;
+    }
+
+    submittingRef.current = true;
     setSubmitting(true);
+
+    let appointmentCreated = false;
 
     try {
       const token = await getToken();
@@ -396,7 +521,7 @@ export default function ServiceDetail() {
         );
       }
 
-      // The backend calculates the actual fee from MongoDB.
+      // Backend calculates the actual fee from MongoDB.
       const payload = {
         serviceId: service.id,
         patientName: customerName.trim(),
@@ -434,15 +559,27 @@ export default function ServiceDetail() {
         throw new Error('Appointment response was missing.');
       }
 
-      // Step 2: Handle free service.
-      // Backend automatically marks free service payments as Paid.
-      if (Number(appointment.fees ?? appointment.payment?.amount ?? 0) === 0) {
-        toast.success('Free service appointment booked successfully.');
+      appointmentCreated = true;
 
-        setSuccessMessage('Your free appointment has been created.');
+      // Step 2: Handle free service.
+      const appointmentAmount = appointment.fees ?? appointment.payment?.amount;
+
+      const isFreeAppointment =
+        appointmentAmount !== undefined &&
+        appointmentAmount !== null &&
+        Number.isFinite(Number(appointmentAmount)) &&
+        Number(appointmentAmount) === 0;
+
+      if (isFreeAppointment) {
+        toast.success('Free service appointment booked successfully.');
 
         navigate('/appointments?payment_status=Paid', {
           replace: true,
+          state: {
+            bookingMessage:
+              'Your free service appointment has been booked successfully.',
+            appointment,
+          },
         });
 
         return;
@@ -467,14 +604,16 @@ export default function ServiceDetail() {
       // Step 4: Validate Razorpay order response.
       const { order, keyId } = json;
 
-      if (!order?.id || !keyId) {
-        throw new Error('Payment order details are missing from the server.');
+      if (!order?.id || !keyId || !order?.amount) {
+        throw new Error(
+          'Payment order details are missing from the server. Your appointment may remain pending.',
+        );
       }
 
       // Step 5: Load Razorpay Checkout.
-      const loaded = await loadRazorpayScript();
+      await loadRazorpayScript();
 
-      if (!loaded || !window.Razorpay) {
+      if (!window.Razorpay) {
         throw new Error('Razorpay Checkout could not be loaded.');
       }
 
@@ -505,48 +644,51 @@ export default function ServiceDetail() {
 
       // Customer closed the payment window.
       if (!paymentResponse) {
-        toast('Payment was cancelled. Your booking remains pending.', {
+        setSuccessMessage(
+          'Your appointment was created, but payment was not completed. Your booking remains pending.',
+        );
+
+        toast('Checkout closed. Your booking remains pending.', {
           icon: 'ℹ️',
         });
 
         return;
       }
 
-      // Step 7: Verify payment on the backend.
-      const verificationResponse = await fetch(
-        `${SERVICE_APPOINTMENTS_URL}/confirm`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            razorpay_order_id: paymentResponse.razorpay_order_id,
-            razorpay_payment_id: paymentResponse.razorpay_payment_id,
-            razorpay_signature: paymentResponse.razorpay_signature,
-          }),
-        },
-      );
-
-      const verificationJson = await verificationResponse
-        .json()
-        .catch(() => null);
-
+      // Validate the response returned by Razorpay.
       if (
-        !verificationResponse.ok ||
-        !verificationJson?.success ||
-        verificationJson?.appointment?.payment?.status !== 'Paid'
+        !paymentResponse.razorpay_order_id ||
+        !paymentResponse.razorpay_payment_id ||
+        !paymentResponse.razorpay_signature
       ) {
         throw new Error(
-          verificationJson?.message ||
-            'Payment verification failed. Please contact support if money was deducted.',
+          'Razorpay returned incomplete payment details. Please contact support before trying another payment.',
         );
+      }
+
+      // Step 7: Verify payment on the backend.
+      try {
+        await verifyPaymentOnServer(paymentResponse, headers);
+      } catch (verificationError) {
+        console.error('Initial payment verification error:', verificationError);
+
+        // Keep payment details in memory so verification can be retried.
+        setPendingVerification({
+          paymentResponse,
+          headers,
+        });
+
+        setSubmitError(
+          'Razorpay returned your payment response, but the server has not confirmed your appointment yet. Use "Retry Payment Verification" below. Do not make another payment.',
+        );
+
+        toast.error('Payment verification is pending.');
+
+        return;
       }
 
       // Only after backend verification do we show payment success.
       toast.success('Payment successful! Appointment confirmed.');
-
-      setSuccessMessage(
-        'Your payment was verified and your appointment is confirmed.',
-      );
 
       navigate('/appointments?payment_status=Paid', {
         replace: true,
@@ -554,10 +696,15 @@ export default function ServiceDetail() {
     } catch (error) {
       console.error('Service appointment booking error:', error);
 
-      setSubmitError(error.message || 'Something went wrong while booking.');
+      const message = appointmentCreated
+        ? `${error.message || 'Something went wrong.'} Your appointment may remain pending. Check your appointments before attempting another booking.`
+        : error.message || 'Something went wrong while booking.';
+
+      setSubmitError(message);
 
       toast.error(error.message || 'Unable to complete booking.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -816,25 +963,43 @@ export default function ServiceDetail() {
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={!isFormValid() || submitting || !service.available}
-              onClick={handleSubmit}
-              className={serviceDetailStyles.submitButton(
-                isFormValid() && !submitting && service.available,
-                submitting,
-              )}
-            >
-              <Send />
+            {pendingVerification ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleRetryVerification}
+                className={serviceDetailStyles.submitButton(
+                  !submitting,
+                  submitting,
+                )}
+              >
+                <Send />
 
-              {submitting
-                ? 'Processing...'
-                : `Confirm Booking ${
-                    service.price
-                      ? `• ₹${service.price.toLocaleString('en-IN')}`
-                      : '• Free'
-                  }`}
-            </button>
+                {submitting
+                  ? 'Verifying Payment...'
+                  : 'Retry Payment Verification'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!isFormValid() || submitting || !service.available}
+                onClick={handleSubmit}
+                className={serviceDetailStyles.submitButton(
+                  isFormValid() && !submitting && service.available,
+                  submitting,
+                )}
+              >
+                <Send />
+
+                {submitting
+                  ? 'Processing...'
+                  : `Confirm Booking ${
+                      service.price
+                        ? `• ₹${service.price.toLocaleString('en-IN')}`
+                        : '• Free'
+                    }`}
+              </button>
+            )}
           </div>
         </div>
 

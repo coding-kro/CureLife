@@ -533,7 +533,16 @@ export default function DoctorDetail() {
         return;
       }
 
-      /* STEP 6: VERIFY PAYMENT ON BACKEND  */
+      /* STEP 6: VERIFY PAYMENT ON BACKEND */
+
+      // Get a fresh Clerk session token after Razorpay checkout.
+      const freshToken = await getToken({ skipCache: true });
+
+      if (!freshToken) {
+        throw new Error(
+          'Your login session could not be refreshed. Please sign in again.',
+        );
+      }
 
       const paymentResponse = checkoutResult.response;
 
@@ -543,13 +552,11 @@ export default function DoctorDetail() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+            Authorization: `Bearer ${freshToken}`,
           },
           body: JSON.stringify({
             razorpay_order_id: paymentResponse.razorpay_order_id,
-
             razorpay_payment_id: paymentResponse.razorpay_payment_id,
-
             razorpay_signature: paymentResponse.razorpay_signature,
           }),
         },
