@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import Razorpay from 'razorpay';
-import { getAuth } from '@clerk/express';
 
 import { serviceAppointmentModel } from '../models/serviceAppointment.model.js';
 import { serviceModel } from '../models/service.model.js';
@@ -14,15 +13,9 @@ const razorpay =
       })
     : null;
 
-//  HELPERS
+// HELPERS
 
-const getClerkUserId = (req) => {
-  try {
-    return getAuth(req)?.userId || null;
-  } catch {
-    return null;
-  }
-};
+const getClerkUserId = (req) => req.authUserId || null;
 
 const isValidObjectId = (id) => mongoose.isValidObjectId(id);
 
@@ -35,29 +28,19 @@ const sendError = (res, status, message) =>
 const parseTimeString = (timeStr) => {
   if (typeof timeStr !== 'string') return null;
 
-  const match = timeStr.trim().match(/^(\d{1,2})(?::?(\d{2}))?\s*(AM|PM)?$/i);
+  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
 
   if (!match) return null;
 
-  let hour = Number(match[1]);
-  const minute = Number(match[2] || 0);
-  const suffix = match[3]?.toUpperCase();
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const ampm = match[3].toUpperCase();
 
-  if (minute < 0 || minute > 59) return null;
-
-  if (suffix) {
-    if (hour < 1 || hour > 12) return null;
-
-    return { hour, minute, ampm: suffix };
+  if (hour < 1 || hour > 12 || minute < 0 || minute > 59) {
+    return null;
   }
 
-  if (hour < 0 || hour > 23) return null;
-
-  if (hour === 0) return { hour: 12, minute, ampm: 'AM' };
-  if (hour === 12) return { hour: 12, minute, ampm: 'PM' };
-  if (hour > 12) return { hour: hour - 12, minute, ampm: 'PM' };
-
-  return { hour, minute, ampm: 'AM' };
+  return { hour, minute, ampm };
 };
 
 const normalizeTime = (body) => {
@@ -84,6 +67,9 @@ const normalizeTime = (body) => {
   return { hour, minute, ampm };
 };
 
+const formatTime = ({ hour, minute, ampm }) =>
+  `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${ampm}`;
+
 const isValidDate = (value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) {
     return false;
@@ -96,10 +82,23 @@ const isValidDate = (value) => {
   );
 };
 
+const isFutureSlot = (date, time) => {
+  const [year, month, day] = date.split('-').map(Number);
+
+  let hour = time.hour % 12;
+
+  if (time.ampm === 'PM') hour += 12;
+
+  const selected = new Date(year, month - 1, day, hour, time.minute, 0, 0);
+
+  return selected.getTime() > Date.now();
+};
+
 const verifySignature = (orderId, paymentId, signature) => {
   const secret = process.env.RAZORPAY_KEY_SECRET;
 
   if (!secret || !orderId || !paymentId || !signature) return false;
+
   if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
 
   const expected = crypto
@@ -115,9 +114,41 @@ const verifySignature = (orderId, paymentId, signature) => {
   );
 };
 
-//  CREATE APPOINTMENT
+const isSlotConfigured = (service, date, time) => {
+  const configuredDates = Array.isArray(service.dates) ? service.dates : [];
+
+  if (!configuredDates.includes(date)) return false;
+
+  const slots =
+    service.slots instanceof Map
+      ? service.slots.get(date) || []
+      : service.slots?.[date] || [];
+
+  return Array.isArray(slots) && slots.includes(formatTime(time));
+};
+
+const findSlotConflict = async ({ serviceId, date, time, excludeId }) => {
+  const filter = {
+    serviceId,
+    date,
+    hour: time.hour,
+    minute: time.minute,
+    ampm: time.ampm,
+    status: { $nin: ['Canceled', 'Completed'] },
+  };
+
+  if (excludeId) {
+    filter._id = { $ne: excludeId };
+  }
+
+  return serviceAppointmentModel.exists(filter);
+};
+
+// CREATE APPOINTMENT
 
 export const createServiceAppointmentController = async (req, res) => {
+  let createdOrderId = null;
+
   try {
     const clerkUserId = getClerkUserId(req);
 
@@ -133,7 +164,6 @@ export const createServiceAppointmentController = async (req, res) => {
       gender = '',
       date,
       paymentMethod = 'Online',
-      email,
       meta = {},
     } = req.body || {};
 
@@ -164,7 +194,7 @@ export const createServiceAppointmentController = async (req, res) => {
       return sendError(res, 400, 'Payment method must be Cash or Online.');
     }
 
-    let numericAge;
+    let numericAge = null;
 
     if (age !== undefined && age !== null && age !== '') {
       numericAge = Number(age);
@@ -178,31 +208,37 @@ export const createServiceAppointmentController = async (req, res) => {
       return sendError(res, 400, 'Invalid gender value.');
     }
 
-    const time = normalizeTime(req.body);
+    const time = normalizeTime(req.body || {});
 
     if (!time) {
-      return sendError(
-        res,
-        400,
-        'Provide a valid time or hour, minute and AM/PM.',
-      );
+      return sendError(res, 400, 'Please provide a valid appointment time.');
     }
 
-    // Always use the service stored in the database.
+    if (!isFutureSlot(date, time)) {
+      return sendError(res, 400, 'Please select a future appointment slot.');
+    }
+
     const service = await serviceModel.findById(serviceId).lean();
 
     if (!service) {
       return sendError(res, 404, 'Service not found.');
     }
 
-    if (service.available === false) {
+    if (service.available !== true) {
       return sendError(res, 409, 'This service is currently unavailable.');
+    }
+
+    if (!isSlotConfigured(service, date, time)) {
+      return sendError(
+        res,
+        409,
+        'This date or time slot is not available for this service.',
+      );
     }
 
     const servicePrice = Number(service.price);
 
     if (!Number.isFinite(servicePrice) || servicePrice < 0) {
-      console.error('Invalid service price:', serviceId, service.price);
       return sendError(
         res,
         500,
@@ -210,30 +246,26 @@ export const createServiceAppointmentController = async (req, res) => {
       );
     }
 
-    const serviceImage = {
-      url: service.imageUrl || service.image?.url || service.image || '',
-      publicId: service.imagePublicId || service.image?.publicId || '',
-    };
+    const amountInPaise = Math.round(servicePrice * 100);
 
-    // This prevents duplicate active bookings by the same user
-    // for the same service and time. It is not an atomic slot lock.
-    const existing = await serviceAppointmentModel
-      .findOne({
-        serviceId,
-        createdBy: clerkUserId,
-        date,
-        hour: time.hour,
-        minute: time.minute,
-        ampm: time.ampm,
-        status: { $nin: ['Canceled', 'Completed'] },
-      })
-      .lean();
+    if (
+      servicePrice > 0 &&
+      (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0)
+    ) {
+      return sendError(res, 400, 'Invalid payment amount.');
+    }
 
-    if (existing) {
+    const conflict = await findSlotConflict({
+      serviceId: service._id,
+      date,
+      time,
+    });
+
+    if (conflict) {
       return sendError(
         res,
         409,
-        'You already have an active booking for this service at that time.',
+        'This appointment slot has already been booked.',
       );
     }
 
@@ -244,8 +276,11 @@ export const createServiceAppointmentController = async (req, res) => {
       age: numericAge,
       gender,
       serviceId: service._id,
-      serviceName: service.name || service.title || 'Service',
-      serviceImage,
+      serviceName: service.name || 'Service',
+      serviceImage: {
+        url: service.imageUrl || '',
+        publicId: service.imagePublicId || '',
+      },
       fees: servicePrice,
       date,
       hour: time.hour,
@@ -253,7 +288,6 @@ export const createServiceAppointmentController = async (req, res) => {
       ampm: time.ampm,
     };
 
-    // Free appointment: no payment gateway is required.
     if (servicePrice === 0) {
       const appointment = await serviceAppointmentModel.create({
         ...base,
@@ -273,7 +307,6 @@ export const createServiceAppointmentController = async (req, res) => {
       });
     }
 
-    // Cash appointment.
     if (paymentMethod === 'Cash') {
       const appointment = await serviceAppointmentModel.create({
         ...base,
@@ -282,7 +315,6 @@ export const createServiceAppointmentController = async (req, res) => {
           method: 'Cash',
           status: 'Pending',
           amount: servicePrice,
-          meta: typeof meta === 'object' && meta !== null ? meta : {},
         },
       });
 
@@ -293,15 +325,8 @@ export const createServiceAppointmentController = async (req, res) => {
       });
     }
 
-    // Online payment through Razorpay.
     if (!razorpay) {
       return sendError(res, 503, 'Razorpay is not configured on the server.');
-    }
-
-    const amountInPaise = Math.round(servicePrice * 100);
-
-    if (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0) {
-      return sendError(res, 400, 'Invalid payment amount.');
     }
 
     const receipt = `svc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -318,6 +343,8 @@ export const createServiceAppointmentController = async (req, res) => {
           clerkUserId,
         },
       });
+
+      createdOrderId = order.id;
     } catch (error) {
       console.error('Razorpay order creation failed:', error);
       return sendError(
@@ -338,6 +365,8 @@ export const createServiceAppointmentController = async (req, res) => {
           status: 'Pending',
           amount: servicePrice,
           sessionId: order.id,
+          attempts: 1,
+          lastAttemptAt: new Date(),
           meta: {
             orderId: order.id,
             currency: 'INR',
@@ -345,7 +374,7 @@ export const createServiceAppointmentController = async (req, res) => {
         },
       });
     } catch (error) {
-      console.error('Failed to save appointment:', error);
+      console.error('Failed to save service appointment:', error);
       return sendError(res, 500, 'Failed to create the appointment record.');
     }
 
@@ -362,11 +391,12 @@ export const createServiceAppointmentController = async (req, res) => {
     });
   } catch (error) {
     console.error('createServiceAppointmentController:', error);
+
     return sendError(res, 500, 'Internal server error.');
   }
 };
 
-//  VERIFY RAZORPAY PAYMENT
+// VERIFY RAZORPAY PAYMENT
 
 export const confirmServicePaymentController = async (req, res) => {
   try {
@@ -387,14 +417,9 @@ export const confirmServicePaymentController = async (req, res) => {
     } = req.body || {};
 
     if (!orderId || !paymentId || !signature) {
-      return sendError(
-        res,
-        400,
-        'razorpay_order_id, razorpay_payment_id and razorpay_signature are required.',
-      );
+      return sendError(res, 400, 'Missing Razorpay payment details.');
     }
 
-    // Find the order belonging to this signed-in user.
     const appointment = await serviceAppointmentModel.findOne({
       'payment.sessionId': orderId,
       createdBy: clerkUserId,
@@ -404,7 +429,6 @@ export const confirmServicePaymentController = async (req, res) => {
       return sendError(res, 404, 'Appointment or payment order not found.');
     }
 
-    // Make confirmation idempotent for the same payment.
     if (
       appointment.payment.status === 'Paid' &&
       appointment.payment.providerId === paymentId
@@ -414,6 +438,10 @@ export const confirmServicePaymentController = async (req, res) => {
         message: 'Payment was already verified.',
         appointment,
       });
+    }
+
+    if (appointment.payment.status === 'Paid') {
+      return sendError(res, 409, 'This appointment has already been paid.');
     }
 
     if (appointment.status === 'Canceled') {
@@ -437,29 +465,23 @@ export const confirmServicePaymentController = async (req, res) => {
         razorpay.orders.fetch(orderId),
       ]);
     } catch (error) {
-      console.error('Razorpay payment verification failed:', error);
+      console.error('Razorpay verification failed:', error);
       return sendError(res, 502, 'Unable to verify payment with Razorpay.');
-    }
-
-    if (
-      payment.order_id !== orderId ||
-      order.id !== appointment.payment.sessionId
-    ) {
-      return sendError(res, 400, 'Payment does not match this appointment.');
     }
 
     const expectedAmount = Math.round(Number(appointment.fees) * 100);
 
     if (
+      payment.order_id !== orderId ||
+      order.id !== orderId ||
       payment.amount !== expectedAmount ||
       order.amount !== expectedAmount ||
       payment.currency !== 'INR' ||
       order.currency !== 'INR'
     ) {
-      return sendError(res, 400, 'Payment amount or currency does not match.');
+      return sendError(res, 400, 'Payment amount or order does not match.');
     }
 
-    // Do not mark a merely authorized payment as Paid.
     if (payment.status !== 'captured') {
       return sendError(
         res,
@@ -468,17 +490,47 @@ export const confirmServicePaymentController = async (req, res) => {
       );
     }
 
-    appointment.payment.status = 'Paid';
-    appointment.payment.providerId = paymentId;
-    appointment.payment.paidAt = new Date();
-    appointment.status = 'Confirmed';
+    // Atomic update: only one payment can mark this appointment Paid.
+    const updated = await serviceAppointmentModel.findOneAndUpdate(
+      {
+        _id: appointment._id,
+        createdBy: clerkUserId,
+        'payment.sessionId': orderId,
+        'payment.status': 'Pending',
+        status: { $ne: 'Canceled' },
+      },
+      {
+        $set: {
+          'payment.status': 'Paid',
+          'payment.providerId': paymentId,
+          'payment.paidAt': new Date(),
+          status: 'Confirmed',
+        },
+      },
+      { new: true, runValidators: true },
+    );
 
-    await appointment.save();
+    if (!updated) {
+      const latest = await serviceAppointmentModel.findById(appointment._id);
+
+      if (
+        latest?.payment.status === 'Paid' &&
+        latest.payment.providerId === paymentId
+      ) {
+        return res.status(200).json({
+          success: true,
+          message: 'Payment was already verified.',
+          appointment: latest,
+        });
+      }
+
+      return sendError(res, 409, 'Appointment payment state has changed.');
+    }
 
     return res.status(200).json({
       success: true,
       message: 'Payment verified and appointment confirmed.',
-      appointment,
+      appointment: updated,
     });
   } catch (error) {
     console.error('confirmServicePaymentController:', error);
@@ -486,14 +538,14 @@ export const confirmServicePaymentController = async (req, res) => {
   }
 };
 
-//  GET ALL APPOINTMENTS
-// This endpoint must be protected by admin authorization in the router.
+// GET ALL APPOINTMENTS (ADMIN)
 
 export const getServiceAppointmentsController = async (req, res) => {
   try {
     const { serviceId, mobile, status, search = '' } = req.query;
 
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+
     const limit = Math.min(
       200,
       Math.max(1, Number.parseInt(req.query.limit, 10) || 50),
@@ -505,6 +557,7 @@ export const getServiceAppointmentsController = async (req, res) => {
       if (!isValidObjectId(serviceId)) {
         return sendError(res, 400, 'Invalid serviceId.');
       }
+
       filter.serviceId = serviceId;
     }
 
@@ -522,11 +575,13 @@ export const getServiceAppointmentsController = async (req, res) => {
       if (!allowedStatuses.includes(status)) {
         return sendError(res, 400, 'Invalid appointment status.');
       }
+
       filter.status = status;
     }
 
     if (search) {
       const regex = new RegExp(escapeRegex(search), 'i');
+
       filter.$or = [
         { patientName: regex },
         { mobile: regex },
@@ -537,11 +592,12 @@ export const getServiceAppointmentsController = async (req, res) => {
     const [appointments, total] = await Promise.all([
       serviceAppointmentModel
         .find(filter)
-        .populate('serviceId', 'name title price image imageUrl')
+        .populate('serviceId', 'name price imageUrl')
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
+
       serviceAppointmentModel.countDocuments(filter),
     ]);
 
@@ -563,25 +619,19 @@ export const getServiceAppointmentsController = async (req, res) => {
   }
 };
 
-//  GET APPOINTMENT BY ID
+// GET APPOINTMENT BY ID (ADMIN)
 
 export const getServiceAppointmentByIdController = async (req, res) => {
   try {
-    const clerkUserId = getClerkUserId(req);
     const { id } = req.params;
-
-    if (!clerkUserId) {
-      return sendError(res, 401, 'Authentication is required.');
-    }
 
     if (!isValidObjectId(id)) {
       return sendError(res, 400, 'Invalid appointment ID.');
     }
 
-    // Patients can only access their own appointment.
     const appointment = await serviceAppointmentModel
-      .findOne({ _id: id, createdBy: clerkUserId })
-      .populate('serviceId', 'name title price image imageUrl')
+      .findById(id)
+      .populate('serviceId', 'name price imageUrl')
       .lean();
 
     if (!appointment) {
@@ -598,9 +648,7 @@ export const getServiceAppointmentByIdController = async (req, res) => {
   }
 };
 
-//  UPDATE APPOINTMENT
-// Protect this endpoint with admin authorization in the router.
-// Never allow clients to directly edit payment status or payment amount.
+// UPDATE APPOINTMENT (ADMIN)
 
 export const updateServiceAppointmentController = async (req, res) => {
   try {
@@ -617,20 +665,8 @@ export const updateServiceAppointmentController = async (req, res) => {
       return sendError(res, 404, 'Appointment not found.');
     }
 
-    if (body.notes !== undefined) {
-      return sendError(
-        res,
-        400,
-        'The current appointment model does not define a notes field.',
-      );
-    }
-
     if (body.payment !== undefined || body['payment.status'] !== undefined) {
-      return sendError(
-        res,
-        400,
-        'Payment fields cannot be changed through this endpoint.',
-      );
+      return sendError(res, 400, 'Payment fields cannot be changed here.');
     }
 
     const allowedStatuses = [
@@ -647,11 +683,7 @@ export const updateServiceAppointmentController = async (req, res) => {
       }
 
       if (appointment.status === 'Canceled' && body.status !== 'Canceled') {
-        return sendError(
-          res,
-          409,
-          'A canceled appointment cannot be reopened here.',
-        );
+        return sendError(res, 409, 'Canceled appointments cannot be reopened.');
       }
 
       if (
@@ -662,7 +694,7 @@ export const updateServiceAppointmentController = async (req, res) => {
         return sendError(
           res,
           409,
-          'An unpaid appointment cannot be marked Confirmed.',
+          'An unpaid appointment cannot be confirmed.',
         );
       }
 
@@ -671,45 +703,38 @@ export const updateServiceAppointmentController = async (req, res) => {
 
     if (body.rescheduledTo !== undefined) {
       if (!body.rescheduledTo || !isValidDate(body.rescheduledTo.date)) {
-        return sendError(
-          res,
-          400,
-          'rescheduledTo.date must be a valid YYYY-MM-DD date.',
-        );
+        return sendError(res, 400, 'Invalid rescheduled date.');
       }
 
       const time = normalizeTime(body.rescheduledTo);
 
-      if (!time) {
+      if (!time || !isFutureSlot(body.rescheduledTo.date, time)) {
         return sendError(res, 400, 'Invalid rescheduled appointment time.');
       }
 
       if (['Completed', 'Canceled'].includes(appointment.status)) {
-        return sendError(
-          res,
-          409,
-          'Completed or canceled appointments cannot be rescheduled.',
-        );
+        return sendError(res, 409, 'This appointment cannot be rescheduled.');
       }
 
-      const conflict = await serviceAppointmentModel
-        .findOne({
-          _id: { $ne: appointment._id },
-          serviceId: appointment.serviceId,
-          date: body.rescheduledTo.date,
-          hour: time.hour,
-          minute: time.minute,
-          ampm: time.ampm,
-          status: { $nin: ['Canceled', 'Completed'] },
-        })
-        .lean();
+      const service = await serviceModel.findById(appointment.serviceId).lean();
+
+      if (
+        !service ||
+        service.available !== true ||
+        !isSlotConfigured(service, body.rescheduledTo.date, time)
+      ) {
+        return sendError(res, 409, 'The selected service slot is unavailable.');
+      }
+
+      const conflict = await findSlotConflict({
+        serviceId: appointment.serviceId,
+        date: body.rescheduledTo.date,
+        time,
+        excludeId: appointment._id,
+      });
 
       if (conflict) {
-        return sendError(
-          res,
-          409,
-          'This service already has an appointment at the selected time.',
-        );
+        return sendError(res, 409, 'This service slot is already booked.');
       }
 
       appointment.rescheduledTo = {
@@ -739,7 +764,7 @@ export const updateServiceAppointmentController = async (req, res) => {
   }
 };
 
-//  CANCEL APPOINTMENT
+// CANCEL APPOINTMENT (PATIENT)
 
 export const cancelServiceAppointmentsController = async (req, res) => {
   try {
@@ -764,7 +789,7 @@ export const cancelServiceAppointmentsController = async (req, res) => {
     }
 
     if (appointment.status === 'Completed') {
-      return sendError(res, 409, 'A completed appointment cannot be canceled.');
+      return sendError(res, 409, 'Completed appointments cannot be canceled.');
     }
 
     if (appointment.status === 'Canceled') {
@@ -777,13 +802,14 @@ export const cancelServiceAppointmentsController = async (req, res) => {
 
     appointment.status = 'Canceled';
 
-    // Do not pretend a payment was refunded just because
-    // the appointment was canceled.
     await appointment.save();
 
     return res.status(200).json({
       success: true,
-      message: 'Appointment canceled successfully.',
+      message:
+        appointment.payment.status === 'Paid'
+          ? 'Appointment canceled. Contact the clinic regarding any applicable refund.'
+          : 'Appointment canceled successfully.',
       appointment,
     });
   } catch (error) {
@@ -792,8 +818,7 @@ export const cancelServiceAppointmentsController = async (req, res) => {
   }
 };
 
-//  SERVICE APPOINTMENT STATISTICS
-// Protect this endpoint with admin authorization in the router.
+// SERVICE APPOINTMENT STATISTICS (ADMIN)
 
 export const getServiceAppointmentsStatsController = async (req, res) => {
   try {
@@ -809,6 +834,7 @@ export const getServiceAppointmentsStatsController = async (req, res) => {
       {
         $addFields: {
           totalAppointments: { $size: '$appointments' },
+
           completed: {
             $size: {
               $filter: {
@@ -818,6 +844,7 @@ export const getServiceAppointmentsStatsController = async (req, res) => {
               },
             },
           },
+
           canceled: {
             $size: {
               $filter: {
@@ -827,6 +854,7 @@ export const getServiceAppointmentsStatsController = async (req, res) => {
               },
             },
           },
+
           earning: {
             $sum: {
               $map: {
@@ -851,7 +879,7 @@ export const getServiceAppointmentsStatsController = async (req, res) => {
       },
       {
         $project: {
-          name: { $ifNull: ['$name', '$title'] },
+          name: '$name',
           price: 1,
           image: '$imageUrl',
           totalAppointments: 1,
@@ -875,7 +903,7 @@ export const getServiceAppointmentsStatsController = async (req, res) => {
   }
 };
 
-//  GET PATIENT APPOINTMENTS
+// GET PATIENT APPOINTMENTS
 
 export const getServicesAppointementsByPatient = async (req, res) => {
   try {
@@ -885,10 +913,9 @@ export const getServicesAppointementsByPatient = async (req, res) => {
       return sendError(res, 401, 'Please sign in to view your appointments.');
     }
 
-    // Never accept createdBy from the query string.
     const appointments = await serviceAppointmentModel
       .find({ createdBy: clerkUserId })
-      .populate('serviceId', 'name title price image imageUrl')
+      .populate('serviceId', 'name price imageUrl')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -899,7 +926,7 @@ export const getServicesAppointementsByPatient = async (req, res) => {
       message: 'Your appointments were retrieved successfully.',
     });
   } catch (error) {
-    console.error('getServicesAppointmentsByPatient:', error);
+    console.error('getServicesAppointementsByPatient:', error);
     return sendError(res, 500, 'Internal server error.');
   }
 };
