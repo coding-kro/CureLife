@@ -1,16 +1,14 @@
 import mongoose from 'mongoose';
 import crypto from 'node:crypto';
-import dotenv from 'dotenv';
 import Razorpay from 'razorpay';
 
 import { appointmentModel } from '../models/appointment.model.js';
 import { doctorModel } from '../models/doctor.model.js';
-import { getAuth } from '@clerk/express';
 import { clerkClient } from '@clerk/clerk-sdk-node';
 
-dotenv.config();
-
-const MAJOR_ADMIN_ID = process.env.MAJOR_ADMIN_ID || null;
+// ========================================
+// RAZORPAY CONFIGURATION
+// ========================================
 
 const razorpay =
   process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
@@ -20,29 +18,22 @@ const razorpay =
       })
     : null;
 
+const MAJOR_ADMIN_ID = process.env.MAJOR_ADMIN_ID || null;
+
+// ========================================
 // HELPERS
+// ========================================
 
-function resolveClerkUserId(req) {
-  try {
-    const auth = req.auth || {};
+const resolveClerkUserId = (req) => {
+  return req.authUserId || req.auth?.userId || null;
+};
 
-    if (auth.userId || auth.user_id || auth.user?.id) {
-      return auth.userId || auth.user_id || auth.user.id;
-    }
+const isValidObjectId = (id) => mongoose.isValidObjectId(id);
 
-    if (req.user?.id) return req.user.id;
+const escapeRegex = (value = '') =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    return getAuth(req)?.userId || null;
-  } catch {
-    return null;
-  }
-}
-
-function escapeRegex(value = '') {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function pagination(query = {}) {
+const pagination = (query = {}) => {
   const limit = Math.min(
     200,
     Math.max(1, Number.parseInt(query.limit, 10) || 50),
@@ -55,16 +46,14 @@ function pagination(query = {}) {
     page,
     skip: (page - 1) * limit,
   };
-}
+};
 
-function getDoctorImage(doctor) {
-  return {
-    url: doctor.imageUrl || doctor.image || doctor.profileImage?.url || '',
-    publicId: doctor.imagePublicId || doctor.profileImage?.publicId || '',
-  };
-}
+const getDoctorImage = (doctor) => ({
+  url: doctor.imageUrl || doctor.image || doctor.profileImage?.url || '',
+  publicId: doctor.imagePublicId || doctor.profileImage?.publicId || '',
+});
 
-function buildSearchFilter(search) {
+const buildSearchFilter = (search) => {
   if (!search || !String(search).trim()) return {};
 
   const regex = new RegExp(escapeRegex(String(search).trim()), 'i');
@@ -72,10 +61,50 @@ function buildSearchFilter(search) {
   return {
     $or: [{ patientName: regex }, { mobile: regex }, { notes: regex }],
   };
-}
+};
 
-// GET ALL APPOINTMENTS
-// Protect this route with admin/doctor authorization.
+const getDoctorIdFromRequest = (req) => {
+  return req.doctor?._id || req.doctor?.id || null;
+};
+
+const verifyRazorpaySignature = (orderId, paymentId, receivedSignature) => {
+  if (
+    !process.env.RAZORPAY_KEY_SECRET ||
+    !orderId ||
+    !paymentId ||
+    !receivedSignature ||
+    !/^[a-f0-9]{64}$/i.test(receivedSignature)
+  ) {
+    return false;
+  }
+
+  const expectedSignature = crypto
+    .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+
+  const received = Buffer.from(receivedSignature, 'hex');
+  const expected = Buffer.from(expectedSignature, 'hex');
+
+  return (
+    received.length === expected.length &&
+    crypto.timingSafeEqual(received, expected)
+  );
+};
+
+const getPaymentMeta = (payment) => {
+  if (!payment?.meta) return {};
+
+  if (typeof payment.meta.toObject === 'function') {
+    return payment.meta.toObject();
+  }
+
+  return { ...payment.meta };
+};
+
+// ========================================
+// GET ALL APPOINTMENTS — ADMIN
+// ========================================
 
 export const getAppointementsController = async (req, res) => {
   try {
@@ -93,7 +122,7 @@ export const getAppointementsController = async (req, res) => {
     const filter = {};
 
     if (doctorId) {
-      if (!mongoose.isValidObjectId(doctorId)) {
+      if (!isValidObjectId(doctorId)) {
         return res.status(400).json({
           success: false,
           message: 'Invalid doctor ID',
@@ -105,6 +134,7 @@ export const getAppointementsController = async (req, res) => {
 
     if (mobile) filter.mobile = mobile;
     if (status) filter.status = status;
+
     if (patientClerkId) filter.createdBy = patientClerkId;
     if (createdBy) filter.createdBy = createdBy;
 
@@ -143,8 +173,9 @@ export const getAppointementsController = async (req, res) => {
   }
 };
 
-// GET APPOINTMENTS FOR THE LOGGED-IN PATIENT
-// Do not trust a client-supplied createdBy value.
+// ========================================
+// GET LOGGED-IN PATIENT APPOINTMENTS
+// ========================================
 
 export const getAppointementsByPatientController = async (req, res) => {
   try {
@@ -178,12 +209,12 @@ export const getAppointementsByPatientController = async (req, res) => {
   }
 };
 
+// ========================================
 // CREATE APPOINTMENT
-// Supports Cash, Online (Razorpay), and free appointments.
+// Cash, Online Razorpay, and Free
+// ========================================
 
 export const createAppointmentController = async (req, res) => {
-  let createdAppointmentId = null;
-
   try {
     const {
       doctorId,
@@ -218,7 +249,7 @@ export const createAppointmentController = async (req, res) => {
       });
     }
 
-    if (!mongoose.isValidObjectId(doctorId)) {
+    if (!isValidObjectId(doctorId)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid doctor ID',
@@ -253,7 +284,14 @@ export const createAppointmentController = async (req, res) => {
       });
     }
 
-    // Always use the fee saved in the database.
+    if (doctor.availability && doctor.availability !== 'Available') {
+      return res.status(400).json({
+        success: false,
+        message: 'This doctor is currently unavailable',
+      });
+    }
+
+    // Always use the fee stored in the database.
     const numericFee = Number(doctor.fee);
 
     if (!Number.isFinite(numericFee) || numericFee < 0) {
@@ -263,8 +301,7 @@ export const createAppointmentController = async (req, res) => {
       });
     }
 
-    // Basic duplicate-slot check.
-    // For high traffic, implement an atomic slot reservation as well.
+    // Prevent duplicate active bookings for the same slot.
     const existingBooking = await appointmentModel.findOne({
       doctorId: doctor._id,
       date: String(date),
@@ -281,19 +318,24 @@ export const createAppointmentController = async (req, res) => {
 
     const baseAppointment = {
       owner: doctor.owner || MAJOR_ADMIN_ID || String(doctor._id),
+
       createdBy: clerkUserId,
       patientName: patientName.trim(),
       mobile: mobile.trim(),
       age: age === '' || age == null ? null : Number(age),
       gender,
+
       doctorId: doctor._id,
       doctorName: doctor.name || '',
       speciality: doctor.specialization || doctor.speciality || '',
+
       doctorImage: getDoctorImage(doctor),
+
       date: String(date),
       time: String(time),
       fees: numericFee,
       status: 'Pending',
+
       payment: {
         method: paymentMethod,
         status: 'Pending',
@@ -303,7 +345,7 @@ export const createAppointmentController = async (req, res) => {
       },
     };
 
-    // Free appointment.
+    // FREE APPOINTMENT
     if (numericFee === 0) {
       const appointment = await appointmentModel.create({
         ...baseAppointment,
@@ -313,7 +355,6 @@ export const createAppointmentController = async (req, res) => {
           status: 'Paid',
           amount: 0,
         },
-        paidAt: new Date(),
       });
 
       return res.status(201).json({
@@ -325,7 +366,7 @@ export const createAppointmentController = async (req, res) => {
       });
     }
 
-    // Cash appointment.
+    // CASH APPOINTMENT
     if (paymentMethod === 'Cash') {
       const appointment = await appointmentModel.create(baseAppointment);
 
@@ -338,7 +379,7 @@ export const createAppointmentController = async (req, res) => {
       });
     }
 
-    // Online appointment requires Razorpay configuration.
+    // ONLINE PAYMENT
     if (!razorpay) {
       return res.status(500).json({
         success: false,
@@ -346,7 +387,7 @@ export const createAppointmentController = async (req, res) => {
       });
     }
 
-    // Razorpay expects the amount in paise.
+    // Convert INR to paise.
     const amountInPaise = Math.round(numericFee * 100);
 
     if (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0) {
@@ -356,6 +397,7 @@ export const createAppointmentController = async (req, res) => {
       });
     }
 
+    // Create Razorpay order.
     const order = await razorpay.orders.create({
       amount: amountInPaise,
       currency: 'INR',
@@ -367,9 +409,11 @@ export const createAppointmentController = async (req, res) => {
       },
     });
 
+    // Save appointment with Razorpay order ID.
     const appointment = await appointmentModel.create({
       ...baseAppointment,
       sessionId: order.id,
+
       payment: {
         ...baseAppointment.payment,
         providerId: order.id,
@@ -379,31 +423,21 @@ export const createAppointmentController = async (req, res) => {
       },
     });
 
-    createdAppointmentId = appointment._id;
-
     return res.status(201).json({
       success: true,
       appointment,
       keyId: process.env.RAZORPAY_KEY_ID,
+
       order: {
         id: order.id,
         amount: order.amount,
         currency: order.currency,
       },
+
       message: 'Appointment and Razorpay order created',
     });
   } catch (error) {
     console.error('createAppointmentController:', error);
-
-    // Best-effort cleanup if the appointment was created but a later
-    // operation failed. Never expose server details to the client.
-    if (createdAppointmentId) {
-      try {
-        await appointmentModel.findByIdAndDelete(createdAppointmentId);
-      } catch (cleanupError) {
-        console.error('Appointment cleanup failed:', cleanupError);
-      }
-    }
 
     return res.status(500).json({
       success: false,
@@ -412,7 +446,9 @@ export const createAppointmentController = async (req, res) => {
   }
 };
 
+// ========================================
 // CONFIRM RAZORPAY PAYMENT
+// ========================================
 
 export const confirmPaymentController = async (req, res) => {
   try {
@@ -435,40 +471,28 @@ export const confirmPaymentController = async (req, res) => {
       });
     }
 
-    if (!razorpay || !process.env.RAZORPAY_KEY_SECRET) {
+    if (!razorpay) {
       return res.status(500).json({
         success: false,
         message: 'Razorpay is not configured',
       });
     }
 
-    // Verify Razorpay's HMAC signature.
-    const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
+    // Verify checkout signature.
+    const signatureValid = verifyRazorpaySignature(
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    );
 
-    if (!/^[a-f0-9]{64}$/i.test(razorpay_signature)) {
+    if (!signatureValid) {
       return res.status(400).json({
         success: false,
         message: 'Invalid payment signature',
       });
     }
 
-    const received = Buffer.from(razorpay_signature, 'hex');
-    const expected = Buffer.from(expectedSignature, 'hex');
-
-    if (
-      received.length !== expected.length ||
-      !crypto.timingSafeEqual(received, expected)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid payment signature',
-      });
-    }
-
-    // Only the user who created this appointment can confirm it.
+    // Only the patient who created this order can confirm it.
     const appointment = await appointmentModel.findOne({
       sessionId: razorpay_order_id,
       createdBy: clerkUserId,
@@ -481,16 +505,39 @@ export const confirmPaymentController = async (req, res) => {
       });
     }
 
-    if (appointment.status === 'Canceled') {
-      return res.status(409).json({
-        success: false,
-        message: 'This appointment has been canceled',
+    // Idempotency: same payment already confirmed.
+    if (
+      appointment.payment?.status === 'Paid' &&
+      appointment.payment?.providerId === razorpay_payment_id
+    ) {
+      return res.status(200).json({
+        success: true,
+        appointment,
+        message: 'Payment was already verified',
       });
     }
 
-    // Verify payment details directly with Razorpay.
+    if (appointment.payment?.status === 'Paid') {
+      return res.status(409).json({
+        success: false,
+        message: 'A different payment has already been recorded',
+      });
+    }
+
+    if (
+      appointment.status === 'Canceled' ||
+      appointment.payment?.status === 'Refunded'
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: 'This appointment cannot be confirmed',
+      });
+    }
+
+    // Fetch payment directly from Razorpay.
     const payment = await razorpay.payments.fetch(razorpay_payment_id);
 
+    // Verify payment belongs to this order.
     if (payment.order_id !== razorpay_order_id) {
       return res.status(400).json({
         success: false,
@@ -498,6 +545,7 @@ export const confirmPaymentController = async (req, res) => {
       });
     }
 
+    // Verify currency.
     if (payment.currency !== 'INR') {
       return res.status(400).json({
         success: false,
@@ -505,7 +553,10 @@ export const confirmPaymentController = async (req, res) => {
       });
     }
 
-    const expectedAmount = Math.round(Number(appointment.fees) * 100);
+    // Verify exact amount.
+    const expectedAmount = Math.round(
+      Number(appointment.payment?.amount ?? appointment.fees) * 100,
+    );
 
     if (payment.amount !== expectedAmount) {
       return res.status(400).json({
@@ -514,6 +565,7 @@ export const confirmPaymentController = async (req, res) => {
       });
     }
 
+    // Do not confirm an authorized or failed payment.
     if (payment.status !== 'captured') {
       return res.status(400).json({
         success: false,
@@ -521,37 +573,73 @@ export const confirmPaymentController = async (req, res) => {
       });
     }
 
-    // Idempotency: don't replace an already recorded payment.
+    // Verify the Razorpay order itself.
+    const order = await razorpay.orders.fetch(razorpay_order_id);
+
     if (
-      appointment.payment?.status === 'Paid' &&
-      appointment.payment?.providerId !== razorpay_payment_id
+      order.id !== razorpay_order_id ||
+      order.amount !== expectedAmount ||
+      order.currency !== 'INR'
     ) {
-      return res.status(409).json({
+      return res.status(400).json({
         success: false,
-        message: 'A different payment has already been recorded',
+        message: 'Razorpay order details do not match',
       });
     }
 
-    appointment.payment.status = 'Paid';
-    appointment.payment.method = 'Online';
-    appointment.payment.providerId = razorpay_payment_id;
+    // Atomic update prevents two concurrent confirmations
+    // from overwriting each other's payment details.
+    const updatedAppointment = await appointmentModel.findOneAndUpdate(
+      {
+        _id: appointment._id,
+        createdBy: clerkUserId,
+        sessionId: razorpay_order_id,
+        'payment.status': 'Pending',
+        status: { $ne: 'Canceled' },
+      },
+      {
+        $set: {
+          'payment.status': 'Paid',
+          'payment.method': 'Online',
+          'payment.providerId': razorpay_payment_id,
+          'payment.paidAt': new Date(),
+          'payment.meta': {
+            ...getPaymentMeta(appointment.payment),
+            razorpayOrderId: razorpay_order_id,
+            razorpayPaymentId: razorpay_payment_id,
+          },
+          status: 'Confirmed',
+        },
+      },
+      { new: true },
+    );
 
-    appointment.payment.meta = {
-      ...(appointment.payment.meta?.toObject?.() ||
-        appointment.payment.meta ||
-        {}),
-      razorpayOrderId: razorpay_order_id,
-      razorpayPaymentId: razorpay_payment_id,
-    };
+    if (!updatedAppointment) {
+      // Another request may have completed the same payment.
+      const latestAppointment = await appointmentModel.findById(
+        appointment._id,
+      );
 
-    appointment.status = 'Confirmed';
-    appointment.paidAt = appointment.paidAt || new Date();
+      if (
+        latestAppointment?.payment?.status === 'Paid' &&
+        latestAppointment.payment.providerId === razorpay_payment_id
+      ) {
+        return res.status(200).json({
+          success: true,
+          appointment: latestAppointment,
+          message: 'Payment was already verified',
+        });
+      }
 
-    await appointment.save();
+      return res.status(409).json({
+        success: false,
+        message: 'Appointment payment could not be updated',
+      });
+    }
 
     return res.status(200).json({
       success: true,
-      appointment,
+      appointment: updatedAppointment,
       message: 'Payment verified and appointment confirmed',
     });
   } catch (error) {
@@ -564,21 +652,34 @@ export const confirmPaymentController = async (req, res) => {
   }
 };
 
+// ========================================
 // UPDATE / RESCHEDULE APPOINTMENT
-// Protect this route with appropriate authorization.
+// DOCTOR AUTHENTICATION
+// ========================================
 
 export const updateAppointementController = async (req, res) => {
   try {
     const { id } = req.params;
+    const doctorId = getDoctorIdFromRequest(req);
 
-    if (!id || !mongoose.isValidObjectId(id)) {
+    if (!doctorId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Doctor authentication required',
+      });
+    }
+
+    if (!isValidObjectId(id)) {
       return res.status(400).json({
         success: false,
         message: 'A valid appointment ID is required',
       });
     }
 
-    const appointment = await appointmentModel.findById(id);
+    const appointment = await appointmentModel.findOne({
+      _id: id,
+      doctorId,
+    });
 
     if (!appointment) {
       return res.status(404).json({
@@ -615,6 +716,19 @@ export const updateAppointementController = async (req, res) => {
         });
       }
 
+      // An online appointment cannot be confirmed or completed
+      // until its payment has been verified.
+      if (
+        ['Confirmed', 'Completed'].includes(body.status) &&
+        appointment.payment?.method === 'Online' &&
+        appointment.payment?.status !== 'Paid'
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Online payment must be completed first',
+        });
+      }
+
       update.status = body.status;
     }
 
@@ -639,7 +753,7 @@ export const updateAppointementController = async (req, res) => {
 
       const duplicate = await appointmentModel.findOne({
         _id: { $ne: id },
-        doctorId: appointment.doctorId,
+        doctorId,
         date: String(body.date),
         time: String(body.time),
         status: { $nin: ['Canceled', 'Completed'] },
@@ -655,6 +769,7 @@ export const updateAppointementController = async (req, res) => {
       update.date = String(body.date);
       update.time = String(body.time);
       update.status = 'Rescheduled';
+
       update.rescheduledTo = {
         date: String(body.date),
         time: String(body.time),
@@ -662,10 +777,14 @@ export const updateAppointementController = async (req, res) => {
     }
 
     const updated = await appointmentModel
-      .findByIdAndUpdate(id, update, {
-        new: true,
-        runValidators: true,
-      })
+      .findOneAndUpdate(
+        { _id: id, doctorId },
+        { $set: update },
+        {
+          new: true,
+          runValidators: true,
+        },
+      )
       .populate('doctorId', 'name specialization imageUrl image')
       .lean();
 
@@ -684,21 +803,34 @@ export const updateAppointementController = async (req, res) => {
   }
 };
 
+// ========================================
 // CANCEL APPOINTMENT
-// Protect this route with ownership/admin authorization.
+// PATIENT OWNERSHIP CHECK
+// ========================================
 
 export const cancelAppointmentController = async (req, res) => {
   try {
     const { id } = req.params;
+    const clerkUserId = resolveClerkUserId(req);
 
-    if (!id || !mongoose.isValidObjectId(id)) {
+    if (!clerkUserId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+    }
+
+    if (!isValidObjectId(id)) {
       return res.status(400).json({
         success: false,
         message: 'A valid appointment ID is required',
       });
     }
 
-    const appointment = await appointmentModel.findById(id);
+    const appointment = await appointmentModel.findOne({
+      _id: id,
+      createdBy: clerkUserId,
+    });
 
     if (!appointment) {
       return res.status(404).json({
@@ -723,13 +855,13 @@ export const cancelAppointmentController = async (req, res) => {
     }
 
     appointment.status = 'Canceled';
-
     await appointment.save();
 
     return res.status(200).json({
       success: true,
       appointment,
-      message: 'Appointment canceled successfully',
+      message:
+        'Appointment canceled. If payment was made, refund handling must be processed separately.',
     });
   } catch (error) {
     console.error('cancelAppointmentController:', error);
@@ -741,8 +873,9 @@ export const cancelAppointmentController = async (req, res) => {
   }
 };
 
-// DASHBOARD STATISTICS
-// Protect this route with admin authorization.
+// ========================================
+// DASHBOARD STATISTICS — ADMIN
+// ========================================
 
 export const getStatsController = async (req, res) => {
   try {
@@ -767,13 +900,11 @@ export const getStatsController = async (req, res) => {
       }),
     ]);
 
-    const revenue = paidAgg[0]?.total || 0;
-
     return res.status(200).json({
       success: true,
       stats: {
         total,
-        revenue,
+        revenue: paidAgg[0]?.total || 0,
         recentLast7Days,
       },
     });
@@ -787,25 +918,41 @@ export const getStatsController = async (req, res) => {
   }
 };
 
+// ========================================
 // GET APPOINTMENTS BY DOCTOR
-// Protect this route with doctor/admin authorization.
+// DOCTOR OWNERSHIP CHECK
+// ========================================
 
 export const getAppointmentByDoctorController = async (req, res) => {
   try {
     const { doctorId } = req.params;
+    const authenticatedDoctorId = getDoctorIdFromRequest(req);
 
-    if (!doctorId || !mongoose.isValidObjectId(doctorId)) {
+    if (!authenticatedDoctorId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Doctor authentication required',
+      });
+    }
+
+    if (!isValidObjectId(doctorId)) {
       return res.status(400).json({
         success: false,
         message: 'A valid doctor ID is required',
       });
     }
 
-    const { mobile, status, search = '' } = req.query;
+    if (String(authenticatedDoctorId) !== String(doctorId)) {
+      return res.status(403).json({
+        success: false,
+        message: 'You are not authorized to view these appointments',
+      });
+    }
 
+    const { mobile, status, search = '' } = req.query;
     const { limit, page, skip } = pagination(req.query);
 
-    const filter = { doctorId };
+    const filter = { doctorId: authenticatedDoctorId };
 
     if (mobile) filter.mobile = mobile;
     if (status) filter.status = status;
@@ -845,8 +992,9 @@ export const getAppointmentByDoctorController = async (req, res) => {
   }
 };
 
-// GET REGISTERED CLERK USER COUNT
-// Protect this route with admin authorization.
+// ========================================
+// REGISTERED CLERK USER COUNT — ADMIN
+// ========================================
 
 export const getRegisterUserCountController = async (req, res) => {
   try {
