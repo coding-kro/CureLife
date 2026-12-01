@@ -31,16 +31,11 @@ app.use(
   }),
 );
 
-// IMPORTANT:
-// Razorpay webhook must be mounted here, BEFORE express.json(),
-// using express.raw({ type: 'application/json' }).
-// We'll add it after creating the webhook controller.
-
 // Body parsers
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
-// Cookies
+// Cookie parser
 app.use(cookieParser());
 
 // Health check
