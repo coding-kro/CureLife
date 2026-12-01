@@ -19,7 +19,7 @@ import {
   AlertCircle,
   BadgeIndianRupee,
 } from 'lucide-react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 
 import { editProfilePageStyles } from '../assets/dummyStyles';
 
@@ -86,6 +86,7 @@ function normalizeDoctor(data) {
 
 export default function EditProfilePage() {
   const { id } = useParams();
+  const navigate = useNavigate();
 
   const [doc, setDoc] = useState(null);
   const [editing, setEditing] = useState(false);
@@ -96,6 +97,32 @@ export default function EditProfilePage() {
   const [loading, setLoading] = useState(true);
 
   const styles = editProfilePageStyles;
+
+  const redirectToLogin = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    window.dispatchEvent(new Event('doctor-auth-changed'));
+    navigate('/doctor-admin/login', { replace: true });
+  };
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem(STORAGE_KEY);
+
+    if (!token) {
+      const error = new Error('Your session has expired. Please sign in again.');
+      error.status = 401;
+      throw error;
+    }
+
+    return { Authorization: `Bearer ${token}` };
+  };
+
+  const handleAuthError = (error) => {
+    if (error?.status === 401) {
+      redirectToLogin();
+      return true;
+    }
+    return false;
+  };
 
   const addToast = (message, type = 'success') => {
     const toastId = Date.now() + Math.random();
@@ -113,14 +140,23 @@ export default function EditProfilePage() {
     }, 3000);
   };
 
-  // Public GET route: GET /api/doctors/:id
+  // Fetch the logged-in doctor's profile.
   const fetchDoctor = async () => {
-    const response = await fetch(`${API_BASE}/api/doctors/${id}`);
+    const response = await fetch(`${API_BASE}/api/doctors/${id}`, {
+      headers: getAuthHeaders(),
+    });
 
-    const json = await response.json();
+    let json = {};
+    try {
+      json = await response.json();
+    } catch {
+      // Keep a useful fallback message for non-JSON server responses.
+    }
 
     if (!response.ok) {
-      throw new Error(json?.message || 'Failed to fetch doctor');
+      const error = new Error(json?.message || 'Failed to fetch doctor');
+      error.status = response.status;
+      throw error;
     }
 
     return normalizeDoctor(json);
@@ -145,8 +181,10 @@ export default function EditProfilePage() {
         console.error('fetchDoctor error:', error);
 
         if (!cancelled) {
-          addToast(error.message || 'Unable to load profile', 'error');
-          setDoc(null);
+          if (!handleAuthError(error)) {
+            addToast(error.message || 'Unable to load profile', 'error');
+            setDoc(null);
+          }
         }
       } finally {
         if (!cancelled) {
@@ -165,7 +203,7 @@ export default function EditProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [id, API_BASE]);
+  }, [id]);
 
   // Clean up temporary image preview URLs
   useEffect(() => {
@@ -298,6 +336,8 @@ export default function EditProfilePage() {
 
   // Toggle availability locally; save using Save Profile
   const toggleAvailability = () => {
+    setEditing(true);
+
     setDoc((previous) => {
       const currentlyAvailable =
         previous.availability === 'Available' || previous.available === true;
@@ -331,22 +371,17 @@ export default function EditProfilePage() {
     } catch (error) {
       console.error('Reset error:', error);
 
-      addToast(error.message || 'Reset failed', 'error');
+      if (!handleAuthError(error)) {
+        addToast(error.message || 'Reset failed', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  // Save profile
+  // Save profile using the doctor's JWT session.
   const handleSave = async () => {
     if (!doc || !id) return;
-
-    const token = localStorage.getItem(STORAGE_KEY);
-
-    if (!token) {
-      addToast('Please sign in again. Doctor token not found.', 'error');
-      return;
-    }
 
     setSaveMessage({
       type: 'saving',
@@ -356,6 +391,8 @@ export default function EditProfilePage() {
     try {
       const form = new FormData();
 
+      // Only allow doctors to update their own profile details.
+      // Patients, success count and rating are server-managed statistics.
       const updatableFields = [
         'name',
         'specialization',
@@ -365,9 +402,6 @@ export default function EditProfilePage() {
         'about',
         'fee',
         'availability',
-        'success',
-        'patients',
-        'rating',
         'email',
       ];
 
@@ -387,16 +421,21 @@ export default function EditProfilePage() {
 
       const response = await fetch(`${API_BASE}/api/doctors/${id}`, {
         method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: getAuthHeaders(),
         body: form,
       });
 
-      const json = await response.json();
+      let json = {};
+      try {
+        json = await response.json();
+      } catch {
+        // Use the HTTP status if the server did not return JSON.
+      }
 
       if (!response.ok) {
-        throw new Error(json?.message || 'Failed to save profile');
+        const error = new Error(json?.message || 'Failed to save profile');
+        error.status = response.status;
+        throw error;
       }
 
       const updatedDoctor = normalizeDoctor(json);
@@ -418,6 +457,8 @@ export default function EditProfilePage() {
       }, 2500);
     } catch (error) {
       console.error('handleSave error:', error);
+
+      if (handleAuthError(error)) return;
 
       setSaveMessage({
         type: 'error',
@@ -479,36 +520,6 @@ export default function EditProfilePage() {
             setDoc((previous) => ({
               ...previous,
               location: value,
-            })),
-        },
-        {
-          icon: User,
-          label: 'Patients',
-          value: doc.patients ?? '',
-          onChange: (value) =>
-            setDoc((previous) => ({
-              ...previous,
-              patients: value === '' ? '' : Number(value) || 0,
-            })),
-        },
-        {
-          icon: CheckCircle,
-          label: 'Success',
-          value: doc.success ?? '',
-          onChange: (value) =>
-            setDoc((previous) => ({
-              ...previous,
-              success: value === '' ? '' : Number(value) || 0,
-            })),
-        },
-        {
-          icon: Star,
-          label: 'Rating (out of 5)',
-          value: doc.rating ?? '',
-          onChange: (value) =>
-            setDoc((previous) => ({
-              ...previous,
-              rating: value === '' ? '' : Number(value) || 0,
             })),
         },
         {
@@ -629,28 +640,7 @@ export default function EditProfilePage() {
                       <div className="flex flex-col">
                         <div className={styles.statLabel}>Patients</div>
 
-                        {!editing ? (
-                          <div className={styles.statValue}>
-                            {doc.patients ?? 0}
-                          </div>
-                        ) : (
-                          <input
-                            type="number"
-                            min={0}
-                            step={1}
-                            value={doc.patients ?? ''}
-                            onChange={(event) =>
-                              setDoc((previous) => ({
-                                ...previous,
-                                patients:
-                                  event.target.value === ''
-                                    ? ''
-                                    : Number(event.target.value),
-                              }))
-                            }
-                            className={styles.statPatientsInput}
-                          />
-                        )}
+                        <div className={styles.statValue}>{doc.patients ?? 0}</div>
                       </div>
                     </div>
                   </div>
@@ -664,28 +654,7 @@ export default function EditProfilePage() {
                     <div className="flex flex-col">
                       <div className={styles.statLabel}>Success</div>
 
-                      {!editing ? (
-                        <div className={styles.statValue}>
-                          {doc.success ?? 0}
-                        </div>
-                      ) : (
-                        <input
-                          type="number"
-                          min={0}
-                          step={1}
-                          value={doc.success ?? ''}
-                          onChange={(event) =>
-                            setDoc((previous) => ({
-                              ...previous,
-                              success:
-                                event.target.value === ''
-                                  ? ''
-                                  : Number(event.target.value),
-                            }))
-                          }
-                          className={styles.statPatientsInput}
-                        />
-                      )}
+                      <div className={styles.statValue}>{doc.success ?? 0}</div>
                     </div>
                   </div>
 
@@ -696,35 +665,11 @@ export default function EditProfilePage() {
                     <div className="flex flex-col">
                       <div className={styles.statAmberLabel}>Rating</div>
 
-                      {!editing ? (
-                        <div className={styles.statAmberValue}>
+                      <div className={styles.statAmberValue}>
                           {typeof doc.rating === 'number'
                             ? `${doc.rating}/5`
                             : (doc.rating ?? 'N/A')}
                         </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min={0}
-                            max={5}
-                            step={0.1}
-                            value={doc.rating ?? ''}
-                            onChange={(event) =>
-                              setDoc((previous) => ({
-                                ...previous,
-                                rating:
-                                  event.target.value === ''
-                                    ? ''
-                                    : Number(event.target.value),
-                              }))
-                            }
-                            className={styles.statInput}
-                          />
-
-                          <div className="text-sm text-amber-700">/5</div>
-                        </div>
-                      )}
                     </div>
                   </div>
 
@@ -822,6 +767,8 @@ export default function EditProfilePage() {
                       </div>
 
                       <input
+                        type={['Experience', 'Fee (INR)'].includes(field.label) ? 'number' : 'text'}
+                        min={['Experience', 'Fee (INR)'].includes(field.label) ? 0 : undefined}
                         value={field.value}
                         onChange={(event) =>
                           editing && field.onChange(event.target.value)
@@ -848,6 +795,7 @@ export default function EditProfilePage() {
               <div className="relative">
                 <textarea
                   rows={3}
+                  maxLength={500}
                   value={doc.about || ''}
                   onChange={(event) =>
                     editing &&

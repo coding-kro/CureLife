@@ -1,64 +1,90 @@
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { doctorModel } from '../models/doctor.model.js';
 
 export const doctorAuth = async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
-  if (!authHeader || !authHeader.startsWith('Bearer')) {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return res.status(401).json({
       success: false,
-      message: 'Doctor not authorized , token missing.',
+      message: 'Doctor not authorized. Token missing.',
     });
   }
 
-  const parts = authHeader.split(' ');
-  if (parts.length !== 2) {
+  const parts = authHeader.trim().split(/\s+/);
+
+  if (parts.length !== 2 || !parts[1]) {
     return res.status(401).json({
       success: false,
-      message: 'Token format invalid. Use: Bearer <token>',
+      message: 'Invalid token format. Use: Bearer <token>',
     });
   }
-
-  const token = parts[1];
 
   try {
     const secret = process.env.JWT_SECRET;
+
     if (!secret) {
-      console.error('JWT_SECRET is not defined in environment variables.');
+      console.error('JWT_SECRET is not configured.');
+
       return res.status(500).json({
         success: false,
-        message: 'Server Misconfigured',
+        message: 'Server misconfigured.',
       });
     }
 
-    // verify token
-    const payload = jwt.verify(token, secret);
+    const payload = jwt.verify(parts[1], secret);
 
-    if (payload.role && payload.role !== 'doctor') {
+    if (!payload || typeof payload !== 'object') {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid doctor token.',
+      });
+    }
+
+    if (payload.role !== 'doctor') {
       return res.status(403).json({
         success: false,
-        message: 'Access Denied (not a doctor)',
+        message: 'Access denied. Doctor account required.',
       });
     }
 
-    // fetch doctor
+    if (!mongoose.isValidObjectId(payload.id)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid doctor token.',
+      });
+    }
 
-    const doctor = await doctorModel.findById(payload?.id).select('-password');
+    const doctor = await doctorModel.findById(payload.id).select('-password');
 
     if (!doctor) {
       return res.status(401).json({
         success: false,
-        message: 'Doctor not found',
+        message: 'Doctor account not found.',
       });
     }
 
-    // attach doctor to req
     req.doctor = doctor;
-    next();
-  } catch (err) {
-    return res.status(401).json({
+
+    return next();
+  } catch (error) {
+    if (
+      error.name === 'JsonWebTokenError' ||
+      error.name === 'TokenExpiredError' ||
+      error.name === 'NotBeforeError'
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: 'Token invalid or expired.',
+      });
+    }
+
+    console.error('Doctor authentication error:', error);
+
+    return res.status(500).json({
       success: false,
-      message: 'Token invalid or expired',
+      message: 'Authentication server error.',
     });
   }
 };

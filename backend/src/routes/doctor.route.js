@@ -14,7 +14,12 @@ import {
 import { doctorAuth } from '../middlewares/doctorAuth.js';
 import { adminAuth } from '../middlewares/adminAuth.js';
 
-const upload = multer({ dest: '/tmp' });
+const upload = multer({
+  dest: '/tmp',
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+  },
+});
 
 export const doctorRouter = Router();
 
@@ -28,7 +33,7 @@ doctorRouter.get('/', getDoctorsController);
 // Doctor login
 doctorRouter.post('/login', doctorLoginController);
 
-// Get doctor by ID
+// Get public doctor profile
 doctorRouter.get('/:id', getDoctorByIdController);
 
 // ========================================
@@ -50,7 +55,7 @@ doctorRouter.delete('/:id', adminAuth, deleteDoctorController);
 // DOCTOR ROUTES
 // ========================================
 
-// Update doctor profile
+// Update own profile
 doctorRouter.put(
   '/:id',
   doctorAuth,
@@ -58,5 +63,5 @@ doctorRouter.put(
   updateDoctorController,
 );
 
-// Toggle doctor availability
+// Toggle own availability
 doctorRouter.post('/:id/toggle-availability', doctorAuth, toggleAvailabity);

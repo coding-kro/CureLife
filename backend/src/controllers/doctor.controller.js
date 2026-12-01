@@ -513,9 +513,8 @@ export const updateDoctorController = async (req, res) => {
       });
     }
 
-    // Doctors can update only their own profiles.
-    // Admin updates should use a separate admin-protected route.
-    if (!req.doctor || String(req.doctor._id || req.doctor.id) !== String(id)) {
+    // Verify that the logged-in doctor owns this profile.
+    if (!req.doctor || String(req.doctor._id) !== String(id)) {
       removeTempFile(req.file?.path);
 
       return res.status(403).json({
@@ -535,6 +534,101 @@ export const updateDoctorController = async (req, res) => {
       });
     }
 
+    // Validate schedule before updating anything.
+    let updatedSchedule;
+
+    if (body.schedule !== undefined) {
+      try {
+        updatedSchedule = parseScheduleInput(body.schedule);
+      } catch (error) {
+        removeTempFile(req.file?.path);
+
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+    }
+
+    // Validate fee.
+    let updatedFee;
+
+    if (body.fee !== undefined) {
+      updatedFee = Number(body.fee);
+
+      if (!Number.isFinite(updatedFee) || updatedFee < 0) {
+        removeTempFile(req.file?.path);
+
+        return res.status(400).json({
+          success: false,
+          message: 'Fee must be a non-negative number.',
+        });
+      }
+    }
+
+    // Validate availability.
+    if (
+      body.availability !== undefined &&
+      !['Available', 'Unavailable'].includes(body.availability)
+    ) {
+      removeTempFile(req.file?.path);
+
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid availability status.',
+      });
+    }
+
+    // Validate email.
+    let normalizedEmail;
+
+    if (body.email !== undefined) {
+      if (
+        typeof body.email !== 'string' ||
+        !/^\S+@\S+\.\S+$/.test(body.email.trim())
+      ) {
+        removeTempFile(req.file?.path);
+
+        return res.status(400).json({
+          success: false,
+          message: 'Please provide a valid email address.',
+        });
+      }
+
+      normalizedEmail = body.email.trim().toLowerCase();
+
+      const otherDoctor = await doctorModel.findOne({
+        email: normalizedEmail,
+        _id: { $ne: id },
+      });
+
+      if (otherDoctor) {
+        removeTempFile(req.file?.path);
+
+        return res.status(409).json({
+          success: false,
+          message: 'Email already in use.',
+        });
+      }
+    }
+
+    // Validate password if supplied.
+    let hashedPassword;
+
+    if (body.password) {
+      if (typeof body.password !== 'string' || body.password.length < 8) {
+        removeTempFile(req.file?.path);
+
+        return res.status(400).json({
+          success: false,
+          message: 'Password must be at least 8 characters long.',
+        });
+      }
+
+      hashedPassword = await bcrypt.hash(body.password, 10);
+    }
+
+    // Update profile image.
     if (req.file?.path) {
       let uploaded;
 
@@ -544,39 +638,28 @@ export const updateDoctorController = async (req, res) => {
         removeTempFile(req.file.path);
       }
 
-      if (uploaded) {
-        const previousPublicId = existing.imagePublicId;
+      if (!uploaded?.secure_url && !uploaded?.url) {
+        throw new Error('Cloudinary image upload failed.');
+      }
 
-        existing.imageUrl =
-          uploaded.secure_url || uploaded.url || existing.imageUrl;
+      const previousPublicId = existing.imagePublicId;
 
-        existing.imagePublicId =
-          uploaded.public_id || uploaded.publicId || existing.imagePublicId;
+      existing.imageUrl = uploaded.secure_url || uploaded.url;
 
-        if (previousPublicId && previousPublicId !== existing.imagePublicId) {
-          deleteFromCloudinary(previousPublicId).catch((error) =>
-            console.warn(
-              'Cloudinary old-image cleanup warning:',
-              error.message || error,
-            ),
-          );
-        }
+      existing.imagePublicId =
+        uploaded.public_id || uploaded.publicId || existing.imagePublicId;
+
+      // Remove old image without blocking the profile update.
+      if (previousPublicId && previousPublicId !== existing.imagePublicId) {
+        deleteFromCloudinary(previousPublicId).catch((error) => {
+          console.warn('Old image cleanup warning:', error.message || error);
+        });
       }
     } else if (typeof body.imageUrl === 'string') {
       existing.imageUrl = body.imageUrl.trim() || null;
     }
 
-    if (body.schedule !== undefined) {
-      try {
-        existing.schedule = parseScheduleInput(body.schedule);
-      } catch (error) {
-        return res.status(400).json({
-          success: false,
-          message: error.message,
-        });
-      }
-    }
-
+    // Update editable profile fields only.
     const updatableFields = [
       'name',
       'specialization',
@@ -584,8 +667,6 @@ export const updateDoctorController = async (req, res) => {
       'qualifications',
       'location',
       'about',
-      'success',
-      'patients',
     ];
 
     for (const field of updatableFields) {
@@ -594,81 +675,34 @@ export const updateDoctorController = async (req, res) => {
       }
     }
 
-    if (body.fee !== undefined) {
-      const fee = Number(body.fee);
-
-      if (!Number.isFinite(fee) || fee < 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'Fee must be a non-negative number.',
-        });
-      }
-
-      existing.fee = fee;
+    // Update fee.
+    if (updatedFee !== undefined) {
+      existing.fee = updatedFee;
     }
 
-    if (body.rating !== undefined) {
-      const rating = Number(body.rating);
-
-      if (!Number.isFinite(rating) || rating < 0 || rating > 5) {
-        return res.status(400).json({
-          success: false,
-          message: 'Rating must be between 0 and 5.',
-        });
-      }
-
-      existing.rating = rating;
-    }
-
+    // Update availability.
     if (body.availability !== undefined) {
-      if (!['Available', 'Unavailable'].includes(body.availability)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid availability status.',
-        });
-      }
-
       existing.availability = body.availability;
     }
 
-    if (body.email !== undefined) {
-      if (
-        typeof body.email !== 'string' ||
-        !/^\S+@\S+\.\S+$/.test(body.email.trim())
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: 'Please provide a valid email address.',
-        });
-      }
+    // Update schedule.
+    if (updatedSchedule !== undefined) {
+      existing.schedule = updatedSchedule;
+    }
 
-      const normalizedEmail = body.email.trim().toLowerCase();
-
-      const otherDoctor = await doctorModel.findOne({
-        email: normalizedEmail,
-        _id: { $ne: id },
-      });
-
-      if (otherDoctor) {
-        return res.status(409).json({
-          success: false,
-          message: 'Email already in use.',
-        });
-      }
-
+    // Update email.
+    if (normalizedEmail !== undefined) {
       existing.email = normalizedEmail;
     }
 
-    if (body.password) {
-      if (typeof body.password !== 'string' || body.password.length < 8) {
-        return res.status(400).json({
-          success: false,
-          message: 'Password must be at least 8 characters long.',
-        });
-      }
-
-      existing.password = await bcrypt.hash(body.password, 10);
+    // Update password.
+    if (hashedPassword) {
+      existing.password = hashedPassword;
     }
+
+    // IMPORTANT:
+    // rating, patients and success are server-managed statistics.
+    // Doctors cannot update them through this endpoint.
 
     await existing.save();
 
@@ -678,6 +712,8 @@ export const updateDoctorController = async (req, res) => {
       data: normalizeDocForClient(existing.toObject()),
     });
   } catch (error) {
+    removeTempFile(req.file?.path);
+
     console.error('Error in updateDoctorController:', error);
 
     if (error.code === 11000) {
