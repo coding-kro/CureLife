@@ -160,12 +160,14 @@ const appointmentSchema = new Schema(
       },
     },
 
+    // Razorpay order ID
     sessionId: {
       type: String,
       default: null,
       trim: true,
     },
 
+    // Keep payment date at the root level.
     paidAt: {
       type: Date,
       default: null,
@@ -176,19 +178,21 @@ const appointmentSchema = new Schema(
   },
 );
 
-// Useful indexes.
+// Query indexes
 appointmentSchema.index({ owner: 1, createdAt: -1 });
 appointmentSchema.index({ createdBy: 1, createdAt: -1 });
 appointmentSchema.index({ doctorId: 1, date: 1, time: 1 });
 appointmentSchema.index({ status: 1, date: 1 });
 
-// One Razorpay order must belong to only one appointment.
-// Sparse allows multiple documents with null sessionId.
+// Unique Razorpay order ID.
+// Null and empty session IDs are excluded.
 appointmentSchema.index(
   { sessionId: 1 },
   {
     unique: true,
-    sparse: true,
+    partialFilterExpression: {
+      sessionId: { $type: 'string', $gt: '' },
+    },
     name: 'unique_razorpay_order_per_appointment',
   },
 );
