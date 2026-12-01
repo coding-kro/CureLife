@@ -18,7 +18,7 @@ import { adminAuth } from '../middlewares/adminAuth.js';
 export const serviceAppointmentRouter = Router();
 
 // ========================================
-// PATIENT ROUTES — Clerk Authentication
+// PATIENT ROUTES — CLERK AUTHENTICATION
 // ========================================
 
 serviceAppointmentRouter.post(
@@ -50,7 +50,7 @@ serviceAppointmentRouter.post(
 );
 
 // ========================================
-// ADMIN ROUTES — Admin JWT Authentication
+// ADMIN ROUTES — ADMIN JWT AUTHENTICATION
 // ========================================
 
 serviceAppointmentRouter.get(
@@ -61,14 +61,14 @@ serviceAppointmentRouter.get(
 
 serviceAppointmentRouter.get('/', adminAuth, getServiceAppointmentsController);
 
-serviceAppointmentRouter.put(
-  '/:id',
-  adminAuth,
-  updateServiceAppointmentController,
-);
-
 serviceAppointmentRouter.get(
   '/:id',
   adminAuth,
   getServiceAppointmentByIdController,
+);
+
+serviceAppointmentRouter.put(
+  '/:id',
+  adminAuth,
+  updateServiceAppointmentController,
 );
