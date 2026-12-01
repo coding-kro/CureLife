@@ -49,14 +49,17 @@ export const doctorAuth = async (req, res, next) => {
       });
     }
 
-    if (!mongoose.isValidObjectId(payload.id)) {
+    if (!payload.id || !mongoose.isValidObjectId(payload.id)) {
       return res.status(401).json({
         success: false,
         message: 'Invalid doctor token.',
       });
     }
 
-    const doctor = await doctorModel.findById(payload.id).select('-password');
+    const doctor = await doctorModel
+      .findById(payload.id)
+      .select('-password')
+      .lean();
 
     if (!doctor) {
       return res.status(401).json({
@@ -65,6 +68,7 @@ export const doctorAuth = async (req, res, next) => {
       });
     }
 
+    // Attach authenticated doctor to request.
     req.doctor = doctor;
 
     return next();
