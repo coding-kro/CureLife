@@ -147,12 +147,23 @@ const appointmentSchema = new Schema(
         type: Schema.Types.Mixed,
         default: () => ({}),
       },
+
+      attempts: {
+        type: Number,
+        default: 0,
+        min: 0,
+      },
+
+      lastAttemptAt: {
+        type: Date,
+        default: null,
+      },
     },
 
     sessionId: {
       type: String,
       default: null,
-      index: true,
+      trim: true,
     },
 
     paidAt: {
@@ -165,10 +176,22 @@ const appointmentSchema = new Schema(
   },
 );
 
-// Useful indexes for appointment queries.
+// Useful indexes.
 appointmentSchema.index({ owner: 1, createdAt: -1 });
+appointmentSchema.index({ createdBy: 1, createdAt: -1 });
 appointmentSchema.index({ doctorId: 1, date: 1, time: 1 });
 appointmentSchema.index({ status: 1, date: 1 });
+
+// One Razorpay order must belong to only one appointment.
+// Sparse allows multiple documents with null sessionId.
+appointmentSchema.index(
+  { sessionId: 1 },
+  {
+    unique: true,
+    sparse: true,
+    name: 'unique_razorpay_order_per_appointment',
+  },
+);
 
 export const appointmentModel = mongoose.model(
   'Appointment',

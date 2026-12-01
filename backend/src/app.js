@@ -5,7 +5,7 @@ import cookieParser from 'cookie-parser';
 import { doctorRouter } from './routes/doctor.route.js';
 import { serviceRouter } from './routes/service.route.js';
 import { appointmentRouter } from './routes/appointment.route.js';
-import { serviceAppointmentRouter } from './routes/serviceAppointment.router.js';
+import { serviceAppointmentRouter } from './routes/serviceAppointment.route.js';
 import { adminRouter } from './routes/admin.route.js';
 
 export const app = express();
