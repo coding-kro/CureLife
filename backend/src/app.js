@@ -15,7 +15,7 @@ const allowedOrigins = [
   process.env.CLIENT_URL || 'http://localhost:5174',
 ];
 
-// CORS middleware
+// CORS
 app.use(
   cors({
     origin(origin, callback) {
@@ -31,11 +31,16 @@ app.use(
   }),
 );
 
-// Body parsing
+// IMPORTANT:
+// Razorpay webhook must be mounted here, BEFORE express.json(),
+// using express.raw({ type: 'application/json' }).
+// We'll add it after creating the webhook controller.
+
+// Body parsers
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
-// Parse HTTP-only authentication cookies
+// Cookies
 app.use(cookieParser());
 
 // Health check
@@ -61,26 +66,16 @@ app.use((req, res) => {
   });
 });
 
-// Error handler
-app.use((err, req, res, next) => {
-  console.error('API Error:', err.message);
+// Global error handler
+app.use((error, req, res, next) => {
+  console.error('API Error:', error);
 
   if (res.headersSent) {
-    return next(err);
+    return next(error);
   }
 
-  if (err.message?.startsWith('Not allowed by CORS:')) {
-    return res.status(403).json({
-      success: false,
-      message: 'Origin not allowed by CORS',
-    });
-  }
-
-  return res.status(err.status || 500).json({
+  res.status(error.status || 500).json({
     success: false,
-    message:
-      process.env.NODE_ENV === 'production'
-        ? 'Internal server error'
-        : err.message || 'Something went wrong',
+    message: error.message || 'Internal server error',
   });
 });
