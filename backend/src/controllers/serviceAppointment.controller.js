@@ -115,16 +115,26 @@ const verifySignature = (orderId, paymentId, signature) => {
 };
 
 const isSlotConfigured = (service, date, time) => {
-  const configuredDates = Array.isArray(service.dates) ? service.dates : [];
-
-  if (!configuredDates.includes(date)) return false;
-
   const slots =
     service.slots instanceof Map
       ? service.slots.get(date) || []
       : service.slots?.[date] || [];
 
-  return Array.isArray(slots) && slots.includes(formatTime(time));
+  // The selected date must have at least one configured slot.
+  if (!Array.isArray(slots) || slots.length === 0) {
+    return false;
+  }
+
+  // Normalize time strings to avoid "9:00 AM" vs "09:00 AM" mismatches.
+  const normalize = (value) => {
+    const parsed = parseTimeString(value);
+
+    return parsed ? formatTime(parsed) : null;
+  };
+
+  const requestedTime = formatTime(time);
+
+  return slots.some((slot) => normalize(slot) === requestedTime);
 };
 
 const findSlotConflict = async ({ serviceId, date, time, excludeId }) => {

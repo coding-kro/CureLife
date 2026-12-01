@@ -409,11 +409,23 @@ export default function ServiceDetail() {
     };
   }, [id]);
 
-  // Verify payment using the backend.
-  const verifyPaymentOnServer = async (paymentResponse, headers) => {
+  // Verify payment using a fresh Clerk token.
+  const verifyPaymentOnServer = async (paymentResponse) => {
+    const token = await getToken({ skipCache: true });
+
+    if (!token) {
+      throw new Error(
+        'Unable to get a valid authentication token. Please sign in again.',
+      );
+    }
+
     const response = await fetch(`${SERVICE_APPOINTMENTS_URL}/confirm`, {
       method: 'POST',
-      headers,
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({
         razorpay_order_id: paymentResponse.razorpay_order_id,
         razorpay_payment_id: paymentResponse.razorpay_payment_id,
@@ -441,10 +453,7 @@ export default function ServiceDetail() {
     setSubmitError('');
 
     try {
-      await verifyPaymentOnServer(
-        pendingVerification.paymentResponse,
-        pendingVerification.headers,
-      );
+      await verifyPaymentOnServer(pendingVerification.paymentResponse);
 
       setPendingVerification(null);
 
@@ -513,7 +522,7 @@ export default function ServiceDetail() {
     let appointmentCreated = false;
 
     try {
-      const token = await getToken();
+      const token = await getToken({ skipCache: true });
 
       if (!token) {
         throw new Error(
@@ -668,14 +677,13 @@ export default function ServiceDetail() {
 
       // Step 7: Verify payment on the backend.
       try {
-        await verifyPaymentOnServer(paymentResponse, headers);
+        await verifyPaymentOnServer(paymentResponse);
       } catch (verificationError) {
         console.error('Initial payment verification error:', verificationError);
 
         // Keep payment details in memory so verification can be retried.
         setPendingVerification({
           paymentResponse,
-          headers,
         });
 
         setSubmitError(
