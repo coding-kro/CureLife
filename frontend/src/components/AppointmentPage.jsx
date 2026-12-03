@@ -47,7 +47,6 @@ function parseDateTime(dateStr, timeStr) {
   const date = String(dateStr).trim();
   const time = String(timeStr).trim();
 
-  // Format: YYYY-MM-DD
   const isoMatch = date.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
 
   if (isoMatch) {
@@ -93,7 +92,6 @@ function parseDateTime(dateStr, timeStr) {
     return parsed;
   }
 
-  // Format: DD Mon YYYY
   const parts = date.split(/\s+/);
 
   if (parts.length === 3) {
@@ -137,10 +135,35 @@ function parseDateTime(dateStr, timeStr) {
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }
 
-  // Fallback for valid date strings
   const parsed = new Date(`${date} ${time}`);
 
   return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function toDateInputValue(date, time) {
+  const parsed = parseDateTime(date, time);
+
+  if (!parsed) return '';
+
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(
+    parsed.getDate(),
+  )}`;
+}
+
+function toTimeInputValue(date, time) {
+  const parsed = parseDateTime(date, time);
+
+  if (!parsed) return '';
+
+  return `${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
+}
+
+function getTodayDate() {
+  const today = new Date();
+
+  return `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(
+    today.getDate(),
+  )}`;
 }
 
 function getResponseArray(response) {
@@ -279,7 +302,16 @@ const AppointmentPage = () => {
 
   const [doctorError, setDoctorError] = useState('');
   const [serviceError, setServiceError] = useState('');
+
   const [cancelingAppointmentId, setCancelingAppointmentId] = useState(null);
+
+  // RESCHEDULE STATES
+
+  const [editingAppointmentId, setEditingAppointmentId] = useState(null);
+  const [rescheduleDate, setRescheduleDate] = useState('');
+  const [rescheduleTime, setRescheduleTime] = useState('');
+  const [reschedulingAppointmentId, setReschedulingAppointmentId] =
+    useState(null);
 
   // AUTHENTICATED API REQUEST
 
@@ -360,6 +392,106 @@ const AppointmentPage = () => {
       }
     },
     [getAuthHeaders],
+  );
+
+  // OPEN RESCHEDULE FORM
+
+  const handleOpenReschedule = useCallback((appointment) => {
+    setEditingAppointmentId(appointment.id);
+
+    setRescheduleDate(toDateInputValue(appointment.date, appointment.time));
+
+    setRescheduleTime(toTimeInputValue(appointment.date, appointment.time));
+  }, []);
+
+  // CLOSE RESCHEDULE FORM
+
+  const handleCloseReschedule = useCallback(() => {
+    setEditingAppointmentId(null);
+    setRescheduleDate('');
+    setRescheduleTime('');
+  }, []);
+
+  // RESCHEDULE DOCTOR APPOINTMENT
+
+  const handleRescheduleAppointment = useCallback(
+    async (event, appointmentId) => {
+      event.preventDefault();
+
+      if (!appointmentId) {
+        toast.error('Invalid appointment ID.');
+        return;
+      }
+
+      if (!rescheduleDate || !rescheduleTime) {
+        toast.error('Please select both date and time.');
+        return;
+      }
+
+      if (rescheduleDate < getTodayDate()) {
+        toast.error('Please select today or a future date.');
+        return;
+      }
+
+      try {
+        setReschedulingAppointmentId(appointmentId);
+
+        const headers = await getAuthHeaders();
+
+        const response = await API.put(
+          `/api/appointments/${appointmentId}/reschedule`,
+          {
+            date: rescheduleDate,
+            time: rescheduleTime,
+          },
+          { headers },
+        );
+
+        const updatedAppointment = response?.data?.appointment;
+
+        setDoctorAppts((currentAppointments) =>
+          currentAppointments.map((appointment) => {
+            const currentId = appointment._id || appointment.id;
+
+            if (String(currentId) !== String(appointmentId)) {
+              return appointment;
+            }
+
+            return {
+              ...appointment,
+              ...(updatedAppointment || {}),
+              date: updatedAppointment?.date || rescheduleDate,
+              time: updatedAppointment?.time || rescheduleTime,
+              status: updatedAppointment?.status || 'Rescheduled',
+              rescheduledTo: updatedAppointment?.rescheduledTo || {
+                date: rescheduleDate,
+                time: rescheduleTime,
+              },
+            };
+          }),
+        );
+
+        toast.success(
+          response?.data?.message || 'Appointment rescheduled successfully.',
+        );
+
+        handleCloseReschedule();
+      } catch (error) {
+        console.error(
+          'Failed to reschedule appointment:',
+          error?.response?.data || error.message,
+        );
+
+        toast.error(
+          error?.response?.data?.message ||
+            error.message ||
+            'Unable to reschedule appointment.',
+        );
+      } finally {
+        setReschedulingAppointmentId(null);
+      }
+    },
+    [getAuthHeaders, rescheduleDate, rescheduleTime, handleCloseReschedule],
   );
 
   // LOAD DOCTOR APPOINTMENTS
@@ -645,64 +777,158 @@ const AppointmentPage = () => {
         )}
 
         <div className={appointmentPageStyles.doctorGrid}>
-          {appointmentData.map((item) => (
-            <div key={item.id} className={cardStyles.doctorCard}>
-              <div className={cardStyles.doctorImageContainer}>
-                <img
-                  src={item.image || '/placeholder-doctor.png'}
-                  alt={item.doctor}
-                  className={cardStyles.image}
-                  loading="lazy"
-                />
-              </div>
+          {appointmentData.map((item) => {
+            const isTerminalStatus = [
+              'Completed',
+              'Canceled',
+              'Cancelled',
+            ].includes(item.status);
 
-              <h2 className={cardStyles.doctorCard}>{item.doctor}</h2>
+            const isEditing = editingAppointmentId === item.id;
+            const isRescheduling = reschedulingAppointmentId === item.id;
 
-              <div className={cardStyles.specialization}>
-                {item.specialization}{' '}
-                {item.experience ? `• ${item.experience}` : ''}
-              </div>
-
-              <p className={cardStyles.dateContainer}>
-                <CalendarDays className={iconSize.medium} />
-                {item.date}
-              </p>
-
-              <p className={cardStyles.timeContainer}>
-                <Clock className={iconSize.medium} />
-                {item.time}
-              </p>
-
-              <div className={cardStyles.badgesContainer}>
-                <PaymentBadge payment={item.payment} />
-                <StatusBadge itemStatus={item.status} />
-              </div>
-
-              {!['Completed', 'Canceled', 'Cancelled'].includes(
-                item.status,
-              ) && (
-                <button
-                  type="button"
-                  onClick={() => handleCancelAppointment(item.id)}
-                  disabled={cancelingAppointmentId === item.id}
-                  className="mt-4 w-full rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {cancelingAppointmentId === item.id
-                    ? 'Canceling...'
-                    : 'Cancel Appointment'}
-                </button>
-              )}
-
-              {item.status === 'Rescheduled' && item.rescheduledTo && (
-                <div className={cardStyles.rescheduledText}>
-                  Reschedule to{' '}
-                  <span className={cardStyles.rescheduledSpan}>
-                    {item.rescheduledTo.date} : {item.rescheduledTo.time}
-                  </span>
+            return (
+              <div key={item.id} className={cardStyles.doctorCard}>
+                <div className={cardStyles.doctorImageContainer}>
+                  <img
+                    src={item.image || '/placeholder-doctor.png'}
+                    alt={item.doctor}
+                    className={cardStyles.image}
+                    loading="lazy"
+                  />
                 </div>
-              )}
-            </div>
-          ))}
+
+                <h2 className={cardStyles.doctorCard}>{item.doctor}</h2>
+
+                <div className={cardStyles.specialization}>
+                  {item.specialization}{' '}
+                  {item.experience ? `• ${item.experience}` : ''}
+                </div>
+
+                <p className={cardStyles.dateContainer}>
+                  <CalendarDays className={iconSize.medium} />
+                  {item.date}
+                </p>
+
+                <p className={cardStyles.timeContainer}>
+                  <Clock className={iconSize.medium} />
+                  {item.time}
+                </p>
+
+                <div className={cardStyles.badgesContainer}>
+                  <PaymentBadge payment={item.payment} />
+                  <StatusBadge itemStatus={item.status} />
+                </div>
+
+                {!isTerminalStatus && (
+                  <div className="mt-4 space-y-2">
+                    {!isEditing ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenReschedule(item)}
+                        className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+                      >
+                        Reschedule Appointment
+                      </button>
+                    ) : (
+                      <form
+                        onSubmit={(event) =>
+                          handleRescheduleAppointment(event, item.id)
+                        }
+                        className="space-y-3 rounded-xl border border-gray-200 p-4"
+                      >
+                        <h3 className="text-sm font-semibold text-gray-800">
+                          Choose New Appointment Time
+                        </h3>
+
+                        <div>
+                          <label
+                            htmlFor={`reschedule-date-${item.id}`}
+                            className="mb-1 block text-sm font-medium text-gray-700"
+                          >
+                            New Date
+                          </label>
+
+                          <input
+                            id={`reschedule-date-${item.id}`}
+                            type="date"
+                            value={rescheduleDate}
+                            min={getTodayDate()}
+                            onChange={(event) =>
+                              setRescheduleDate(event.target.value)
+                            }
+                            required
+                            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={`reschedule-time-${item.id}`}
+                            className="mb-1 block text-sm font-medium text-gray-700"
+                          >
+                            New Time
+                          </label>
+
+                          <input
+                            id={`reschedule-time-${item.id}`}
+                            type="time"
+                            value={rescheduleTime}
+                            onChange={(event) =>
+                              setRescheduleTime(event.target.value)
+                            }
+                            required
+                            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                          />
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="submit"
+                            disabled={isRescheduling}
+                            className="flex-1 rounded-lg bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {isRescheduling ? 'Saving...' : 'Confirm'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleCloseReschedule}
+                            disabled={isRescheduling}
+                            className="flex-1 rounded-lg bg-gray-200 px-3 py-2.5 text-sm font-semibold text-gray-700 transition hover:bg-gray-300 disabled:opacity-60"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleCancelAppointment(item.id)}
+                      disabled={
+                        cancelingAppointmentId === item.id || isRescheduling
+                      }
+                      className="w-full rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {cancelingAppointmentId === item.id
+                        ? 'Canceling...'
+                        : 'Cancel Appointment'}
+                    </button>
+                  </div>
+                )}
+
+                {item.status === 'Rescheduled' && item.rescheduledTo && (
+                  <div className={cardStyles.rescheduledText}>
+                    Rescheduled to{' '}
+                    <span className={cardStyles.rescheduledSpan}>
+                      {item.rescheduledTo.date} : {item.rescheduledTo.time}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         {/* SERVICE BOOKINGS */}
