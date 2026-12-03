@@ -674,6 +674,20 @@ export const updateServiceAppointmentController = async (req, res) => {
     if (!appointment) {
       return sendError(res, 404, 'Appointment not found.');
     }
+    // Completed and Canceled appointments are terminal.
+    const terminalStatuses = ['Completed', 'Canceled'];
+
+    if (
+      terminalStatuses.includes(appointment.status) &&
+      ((body.status !== undefined && body.status !== appointment.status) ||
+        body.rescheduledTo !== undefined)
+    ) {
+      return sendError(
+        res,
+        409,
+        `${appointment.status} appointments cannot be reopened or rescheduled.`,
+      );
+    }
 
     // ----------------------------------------
     // 1. ADMIN PAYMENT STATUS MANAGEMENT
