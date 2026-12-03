@@ -885,6 +885,131 @@ export const cancelAppointmentController = async (req, res) => {
 };
 
 // ========================================
+// RESCHEDULE APPOINTMENT
+// PATIENT AUTHENTICATION + OWNERSHIP CHECK
+// ========================================
+
+export const reschedulePatientAppointmentController = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { date, time } = req.body || {};
+
+    const clerkUserId = resolveClerkUserId(req);
+
+    if (!clerkUserId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+    }
+
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'A valid appointment ID is required',
+      });
+    }
+
+    if (
+      typeof date !== 'string' ||
+      !date.trim() ||
+      typeof time !== 'string' ||
+      !time.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Both date and time are required',
+      });
+    }
+
+    const appointment = await appointmentModel.findOne({
+      _id: id,
+      createdBy: clerkUserId,
+    });
+
+    if (!appointment) {
+      return res.status(404).json({
+        success: false,
+        message: 'Appointment not found',
+      });
+    }
+
+    if (['Completed', 'Canceled'].includes(appointment.status)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Completed or canceled appointments cannot be rescheduled',
+      });
+    }
+
+    const requestedDate = date.trim();
+    const requestedTime = time.trim();
+
+    // Prevent booking a slot already occupied by another active appointment.
+    const duplicate = await appointmentModel.findOne({
+      _id: { $ne: appointment._id },
+      doctorId: appointment.doctorId,
+      date: requestedDate,
+      time: requestedTime,
+      status: { $nin: ['Canceled', 'Completed'] },
+    });
+
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: 'The requested appointment slot is already booked',
+      });
+    }
+
+    // Update only the appointment belonging to this patient.
+    const updatedAppointment = await appointmentModel
+      .findOneAndUpdate(
+        {
+          _id: appointment._id,
+          createdBy: clerkUserId,
+          status: { $nin: ['Completed', 'Canceled'] },
+        },
+        {
+          $set: {
+            date: requestedDate,
+            time: requestedTime,
+            status: 'Rescheduled',
+            rescheduledTo: {
+              date: requestedDate,
+              time: requestedTime,
+            },
+          },
+        },
+        {
+          new: true,
+          runValidators: true,
+        },
+      )
+      .populate('doctorId', 'name specialization imageUrl image')
+      .lean();
+
+    if (!updatedAppointment) {
+      return res.status(409).json({
+        success: false,
+        message: 'Appointment could not be rescheduled. Please try again.',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      appointment: updatedAppointment,
+      message: 'Appointment rescheduled successfully',
+    });
+  } catch (error) {
+    console.error('reschedulePatientAppointmentController:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to reschedule appointment',
+    });
+  }
+};
+
+// ========================================
 // DASHBOARD STATISTICS — ADMIN
 // ========================================
 
