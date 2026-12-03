@@ -166,6 +166,16 @@ function normalizeAppointment(a) {
 
   const mobile = a.mobile || a.phone || '';
   const fee = Number(a.fees ?? a.fee ?? a.payment?.amount ?? 0) || 0;
+
+  // Payment details are independent of the appointment status.
+  const paymentMethod = String(
+    a.payment?.method || a.paymentMethod || a.paymentMode || '',
+  ).trim();
+
+  const paymentStatus = String(
+    a.payment?.status || a.paymentStatus || '',
+  ).trim();
+
   const date = a.date || (a.slot && a.slot.date) || '';
 
   const rawTime =
@@ -196,6 +206,8 @@ function normalizeAppointment(a) {
     date,
     time,
     fee,
+    paymentMethod,
+    paymentStatus,
     status,
     raw: a,
   };
@@ -750,6 +762,26 @@ const ListPage = () => {
                   </div>
 
                   <div className={listPageStyles.feeText}>₹{a.fee}</div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-medium text-slate-700">
+                    Payment: {a.paymentMethod || 'Not specified'}
+                  </span>
+
+                  <span
+                    className={`rounded-full border px-3 py-1 font-semibold ${
+                      a.paymentStatus.toLowerCase() === 'paid'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : a.paymentStatus.toLowerCase() === 'failed'
+                          ? 'border-red-200 bg-red-50 text-red-700'
+                          : a.paymentStatus.toLowerCase() === 'pending'
+                            ? 'border-amber-200 bg-amber-50 text-amber-700'
+                            : 'border-slate-200 bg-slate-50 text-slate-600'
+                    }`}
+                  >
+                    Payment status: {a.paymentStatus || 'Not specified'}
+                  </span>
                 </div>
 
                 <div className={listPageStyles.contactStatusSection}>
