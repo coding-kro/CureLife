@@ -743,6 +743,7 @@ const AppointmentPage = () => {
         date,
         time,
         payment: getPaymentMethod(appointment.payment),
+        paymentStatus: getPaymentStatus(appointment),
         status: getAppointmentStatus(appointment),
         rescheduledTo: normalizeRescheduled(appointment.rescheduledTo),
       };
@@ -1026,6 +1027,24 @@ const AppointmentPage = () => {
               <div className={cardStyles.badgesContainer}>
                 <PaymentBadge payment={service.payment} />
                 <StatusBadge itemStatus={service.status} />
+              </div>
+
+              <div className="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-gray-600">Payment Status</span>
+
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                      service.paymentStatus === 'Paid'
+                        ? 'bg-green-100 text-green-700'
+                        : service.paymentStatus === 'Failed'
+                          ? 'bg-red-100 text-red-700'
+                          : 'bg-yellow-100 text-yellow-700'
+                    }`}
+                  >
+                    {service.paymentStatus}
+                  </span>
+                </div>
               </div>
 
               {service.status === 'Rescheduled' && service.rescheduledTo && (
