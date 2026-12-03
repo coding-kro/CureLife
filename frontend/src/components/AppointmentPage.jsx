@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 
 import { useAuth } from '@clerk/react';
-import { Toaster } from 'react-hot-toast';
+import toast, { Toaster } from 'react-hot-toast';
 
 // API CONFIGURATION
 
@@ -279,6 +279,7 @@ const AppointmentPage = () => {
 
   const [doctorError, setDoctorError] = useState('');
   const [serviceError, setServiceError] = useState('');
+  const [cancelingAppointmentId, setCancelingAppointmentId] = useState(null);
 
   // AUTHENTICATED API REQUEST
 
@@ -295,6 +296,71 @@ const AppointmentPage = () => {
       Authorization: `Bearer ${token}`,
     };
   }, [getToken]);
+
+  // CANCEL DOCTOR APPOINTMENT
+
+  const handleCancelAppointment = useCallback(
+    async (appointmentId) => {
+      if (!appointmentId) {
+        toast.error('Invalid appointment ID.');
+        return;
+      }
+
+      const confirmed = window.confirm(
+        'Are you sure you want to cancel this appointment?',
+      );
+
+      if (!confirmed) return;
+
+      try {
+        setCancelingAppointmentId(appointmentId);
+
+        const headers = await getAuthHeaders();
+
+        const response = await API.post(
+          `/api/appointments/${appointmentId}/cancel`,
+          {},
+          { headers },
+        );
+
+        const updatedAppointment = response?.data?.appointment;
+
+        setDoctorAppts((currentAppointments) =>
+          currentAppointments.map((appointment) => {
+            const currentId = appointment._id || appointment.id;
+
+            if (String(currentId) !== String(appointmentId)) {
+              return appointment;
+            }
+
+            return {
+              ...appointment,
+              ...(updatedAppointment || {}),
+              status: updatedAppointment?.status || 'Canceled',
+            };
+          }),
+        );
+
+        toast.success(
+          response?.data?.message || 'Appointment canceled successfully.',
+        );
+      } catch (error) {
+        console.error(
+          'Failed to cancel appointment:',
+          error?.response?.data || error.message,
+        );
+
+        toast.error(
+          error?.response?.data?.message ||
+            error.message ||
+            'Unable to cancel appointment.',
+        );
+      } finally {
+        setCancelingAppointmentId(null);
+      }
+    },
+    [getAuthHeaders],
+  );
 
   // LOAD DOCTOR APPOINTMENTS
 
@@ -611,6 +677,21 @@ const AppointmentPage = () => {
                 <PaymentBadge payment={item.payment} />
                 <StatusBadge itemStatus={item.status} />
               </div>
+
+              {!['Completed', 'Canceled', 'Cancelled'].includes(
+                item.status,
+              ) && (
+                <button
+                  type="button"
+                  onClick={() => handleCancelAppointment(item.id)}
+                  disabled={cancelingAppointmentId === item.id}
+                  className="mt-4 w-full rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {cancelingAppointmentId === item.id
+                    ? 'Canceling...'
+                    : 'Cancel Appointment'}
+                </button>
+              )}
 
               {item.status === 'Rescheduled' && item.rescheduledTo && (
                 <div className={cardStyles.rescheduledText}>
