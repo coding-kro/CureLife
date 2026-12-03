@@ -675,9 +675,91 @@ export const updateServiceAppointmentController = async (req, res) => {
       return sendError(res, 404, 'Appointment not found.');
     }
 
-    if (body.payment !== undefined || body['payment.status'] !== undefined) {
-      return sendError(res, 400, 'Payment fields cannot be changed here.');
+    // ----------------------------------------
+    // 1. ADMIN PAYMENT STATUS MANAGEMENT
+    // ----------------------------------------
+
+    let requestedPaymentStatus;
+
+    if (body.paymentStatus !== undefined) {
+      requestedPaymentStatus = body.paymentStatus;
     }
+
+    if (body['payment.status'] !== undefined) {
+      if (requestedPaymentStatus !== undefined) {
+        return sendError(res, 400, 'Provide payment status only once.');
+      }
+
+      requestedPaymentStatus = body['payment.status'];
+    }
+
+    if (body.payment !== undefined) {
+      if (
+        !body.payment ||
+        typeof body.payment !== 'object' ||
+        Array.isArray(body.payment)
+      ) {
+        return sendError(res, 400, 'Invalid payment data.');
+      }
+
+      const paymentKeys = Object.keys(body.payment);
+
+      if (
+        paymentKeys.length !== 1 ||
+        paymentKeys[0] !== 'status' ||
+        requestedPaymentStatus !== undefined
+      ) {
+        return sendError(
+          res,
+          400,
+          'Only payment status can be updated by Admin.',
+        );
+      }
+
+      requestedPaymentStatus = body.payment.status;
+    }
+
+    if (requestedPaymentStatus !== undefined) {
+      if (!['Pending', 'Paid'].includes(requestedPaymentStatus)) {
+        return sendError(res, 400, 'Payment status must be Pending or Paid.');
+      }
+
+      // Online payment must only be updated through Razorpay verification.
+      if (appointment.payment.method === 'Online') {
+        return sendError(
+          res,
+          403,
+          'Online payment status can only be changed after Razorpay verification.',
+        );
+      }
+
+      // Admin can manually manage Cash payment status.
+      if (appointment.payment.method !== 'Cash') {
+        return sendError(res, 400, 'Unsupported payment method.');
+      }
+
+      // A free appointment should not be changed back to unpaid.
+      if (Number(appointment.fees) === 0 && requestedPaymentStatus !== 'Paid') {
+        return sendError(
+          res,
+          409,
+          'Free service appointments cannot have pending payment.',
+        );
+      }
+
+      appointment.payment.status = requestedPaymentStatus;
+
+      if (requestedPaymentStatus === 'Paid') {
+        appointment.payment.paidAt = appointment.payment.paidAt || new Date();
+      } else {
+        appointment.payment.paidAt = null;
+        appointment.payment.providerId = '';
+      }
+    }
+
+    // ----------------------------------------
+    // 2. ADMIN BOOKING STATUS MANAGEMENT
+    // ----------------------------------------
 
     const allowedStatuses = [
       'Pending',
@@ -692,24 +774,33 @@ export const updateServiceAppointmentController = async (req, res) => {
         return sendError(res, 400, 'Invalid appointment status.');
       }
 
+      // Do not reopen a canceled appointment.
       if (appointment.status === 'Canceled' && body.status !== 'Canceled') {
         return sendError(res, 409, 'Canceled appointments cannot be reopened.');
       }
 
+      // Online bookings require verified payment before confirmation.
       if (
         body.status === 'Confirmed' &&
-        appointment.fees > 0 &&
+        appointment.payment.method === 'Online' &&
+        Number(appointment.fees) > 0 &&
         appointment.payment.status !== 'Paid'
       ) {
         return sendError(
           res,
           409,
-          'An unpaid appointment cannot be confirmed.',
+          'Online appointment cannot be confirmed before successful payment verification.',
         );
       }
 
+      // Cash bookings can be confirmed even if payment is Pending.
+      // Booking status and payment status remain separate.
       appointment.status = body.status;
     }
+
+    // ----------------------------------------
+    // 3. ADMIN RESCHEDULING
+    // ----------------------------------------
 
     if (body.rescheduledTo !== undefined) {
       if (!body.rescheduledTo || !isValidDate(body.rescheduledTo.date)) {
@@ -723,13 +814,20 @@ export const updateServiceAppointmentController = async (req, res) => {
       }
 
       if (['Completed', 'Canceled'].includes(appointment.status)) {
-        return sendError(res, 409, 'This appointment cannot be rescheduled.');
+        return sendError(
+          res,
+          409,
+          'Completed or canceled appointments cannot be rescheduled.',
+        );
       }
 
       const service = await serviceModel.findById(appointment.serviceId).lean();
 
+      if (!service) {
+        return sendError(res, 404, 'Service not found.');
+      }
+
       if (
-        !service ||
         service.available !== true ||
         !isSlotConfigured(service, body.rescheduledTo.date, time)
       ) {
@@ -747,6 +845,7 @@ export const updateServiceAppointmentController = async (req, res) => {
         return sendError(res, 409, 'This service slot is already booked.');
       }
 
+      // Save the new appointment date and time.
       appointment.rescheduledTo = {
         date: body.rescheduledTo.date,
         hour: time.hour,
@@ -758,6 +857,7 @@ export const updateServiceAppointmentController = async (req, res) => {
       appointment.hour = time.hour;
       appointment.minute = time.minute;
       appointment.ampm = time.ampm;
+
       appointment.status = 'Rescheduled';
     }
 
@@ -770,6 +870,7 @@ export const updateServiceAppointmentController = async (req, res) => {
     });
   } catch (error) {
     console.error('updateServiceAppointmentController:', error);
+
     return sendError(res, 500, 'Internal server error.');
   }
 };
@@ -829,7 +930,6 @@ export const cancelServiceAppointmentsController = async (req, res) => {
 };
 
 // SERVICE APPOINTMENT STATISTICS (ADMIN)
-
 export const getServiceAppointmentsStatsController = async (req, res) => {
   try {
     const services = await serviceModel.aggregate([

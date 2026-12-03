@@ -233,6 +233,8 @@ function normalizeAppointment(appointment) {
       raw.raw?.serviceName ||
       (typeof raw.notes === 'string' ? raw.notes.slice(0, 40) : ''),
     fees: raw.fees ?? raw.fee ?? raw.payment?.amount ?? 0,
+    paymentMethod: raw.payment?.method || 'Unknown',
+    paymentStatus: raw.payment?.status || 'Pending',
     date: rescheduledTo.date || raw.date || slot.date || '',
     hour: parsedTime.hour,
     minute: parsedTime.minute,
@@ -259,6 +261,28 @@ function StatusBadge({ status }) {
 
       {status}
     </span>
+  );
+}
+
+function PaymentBadge({ method, status }) {
+  const isPaid = status === 'Paid';
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">
+        {method}
+      </span>
+
+      <span
+        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+          isPaid
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+            : 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300'
+        }`}
+      >
+        Payment: {status}
+      </span>
+    </div>
   );
 }
 
@@ -303,7 +327,7 @@ function Toast({ toasts, removeToast }) {
 
 function StatusSelect({ appointment, onChange, disabled }) {
   const terminal =
-    appointment.status === 'Completed' || appointment.status === 'Canceled';
+    appointment.status === 'Canceled' || appointment.status === 'Completed';
 
   const options = [
     'Pending',
@@ -319,7 +343,11 @@ function StatusSelect({ appointment, onChange, disabled }) {
       onChange={(event) => onChange(event.target.value)}
       disabled={terminal || disabled}
       className={serviceAppointmentsStyles.statusSelect(terminal)}
-      title={terminal ? 'Status cannot be changed' : 'Change status'}
+      title={
+        terminal
+          ? `${appointment.status} appointments cannot be reopened`
+          : 'Change status'
+      }
     >
       {options.map((status) => (
         <option key={status} value={status}>
@@ -327,6 +355,43 @@ function StatusSelect({ appointment, onChange, disabled }) {
         </option>
       ))}
     </select>
+  );
+}
+
+function PaymentStatusSelect({ appointment, onChange, disabled }) {
+  const isCash = appointment.paymentMethod === 'Cash';
+  const isOnline = appointment.paymentMethod === 'Online';
+
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+        Payment status
+      </label>
+
+      {isCash ? (
+        <select
+          value={appointment.paymentStatus}
+          onChange={(event) => onChange(event.target.value)}
+          disabled={disabled}
+          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 outline-none focus:border-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+        >
+          <option value="Pending">Pending</option>
+          <option value="Paid">Paid</option>
+        </select>
+      ) : (
+        <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm font-semibold text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
+          {isOnline
+            ? `${appointment.paymentStatus} (Razorpay)`
+            : appointment.paymentStatus}
+        </div>
+      )}
+
+      {isOnline && (
+        <span className="text-xs text-gray-500 dark:text-gray-400">
+          Managed automatically after Razorpay verification
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -550,12 +615,12 @@ const ServiceAppointmentsPage = () => {
     if (!appointment) return;
 
     if (
-      appointment.status === 'Completed' ||
-      appointment.status === 'Canceled'
+      appointment.status === 'Canceled' ||
+      appointment.status === 'Completed'
     ) {
       pushToast(
         'Cannot change status',
-        `This appointment is already ${appointment.status}.`,
+        `${appointment.status} appointments cannot be reopened.`,
       );
       return;
     }
@@ -623,6 +688,95 @@ const ServiceAppointmentsPage = () => {
       );
 
       pushToast('Update failed', err.message || 'Failed to update status');
+    } finally {
+      setAppointmentBusy(id, false);
+    }
+  }
+
+  /* ADMIN PAYMENT STATUS UPDATE */
+
+  async function changePaymentStatusRemote(id, newPaymentStatus) {
+    const appointment = appointments.find((item) => item.id === id);
+
+    if (!appointment || busyIds.includes(id)) return;
+
+    if (appointment.paymentMethod !== 'Cash') {
+      pushToast(
+        'Not allowed',
+        'Online payment can only be updated through Razorpay verification.',
+      );
+      return;
+    }
+
+    const oldPaymentStatus = appointment.paymentStatus;
+
+    setAppointmentBusy(id, true);
+
+    setAppointments((previous) =>
+      previous.map((item) =>
+        item.id === id ? { ...item, paymentStatus: newPaymentStatus } : item,
+      ),
+    );
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/service-appointments/${id}`,
+        getRequestOptions({
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            paymentStatus: newPaymentStatus,
+          }),
+        }),
+      );
+
+      const body = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(body, `Payment update failed (${response.status})`),
+        );
+      }
+
+      const updated = extractUpdated(body);
+
+      setAppointments((previous) =>
+        previous.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                paymentStatus:
+                  updated.payment?.status ||
+                  updated.paymentStatus ||
+                  newPaymentStatus,
+                raw: {
+                  ...item.raw,
+                  ...updated,
+                },
+              }
+            : item,
+        ),
+      );
+
+      pushToast(
+        'Payment updated',
+        `Payment status changed to ${newPaymentStatus}.`,
+      );
+    } catch (err) {
+      console.error('changePaymentStatusRemote:', err);
+
+      setAppointments((previous) =>
+        previous.map((item) =>
+          item.id === id ? { ...item, paymentStatus: oldPaymentStatus } : item,
+        ),
+      );
+
+      pushToast(
+        'Payment update failed',
+        err.message || 'Failed to update payment status.',
+      );
     } finally {
       setAppointmentBusy(id, false);
     }
@@ -726,13 +880,12 @@ const ServiceAppointmentsPage = () => {
     }
   }
 
-  /*  CANCEL APPOINTMENT  */
+  /* ADMIN CANCEL APPOINTMENT */
 
   async function cancelRemote(id) {
     const appointment = appointments.find((item) => item.id === id);
 
-    if (!appointment) return;
-    if (busyIds.includes(id)) return;
+    if (!appointment || busyIds.includes(id)) return;
 
     if (
       appointment.status === 'Completed' ||
@@ -753,9 +906,15 @@ const ServiceAppointmentsPage = () => {
 
     try {
       const response = await fetch(
-        `${API_BASE}/api/service-appointments/${id}/cancel`,
+        `${API_BASE}/api/service-appointments/${id}`,
         getRequestOptions({
-          method: 'POST',
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            status: 'Canceled',
+          }),
         }),
       );
 
@@ -941,8 +1100,8 @@ const ServiceAppointmentsPage = () => {
           ) : (
             displayList.map((appointment) => {
               const isLocked =
-                appointment.status === 'Completed' ||
-                appointment.status === 'Canceled';
+                appointment.status === 'Canceled' ||
+                appointment.status === 'Completed';
 
               const isBusy = busyIds.includes(appointment.id);
 
@@ -1006,6 +1165,23 @@ const ServiceAppointmentsPage = () => {
                       <div
                         className={serviceAppointmentsStyles.detailsContainer}
                       >
+                        <div className="mb-3">
+                          <PaymentBadge
+                            method={appointment.paymentMethod}
+                            status={appointment.paymentStatus}
+                          />
+                        </div>
+
+                        <div className="mb-4 rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/60">
+                          <PaymentStatusSelect
+                            appointment={appointment}
+                            onChange={(status) =>
+                              changePaymentStatusRemote(appointment.id, status)
+                            }
+                            disabled={isBusy}
+                          />
+                        </div>
+
                         <div className={serviceAppointmentsStyles.detailItem}>
                           <Phone
                             className={serviceAppointmentsStyles.detailIcon}
