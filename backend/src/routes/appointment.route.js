@@ -10,6 +10,7 @@ import {
   getAppointmentByDoctorController,
   getRegisterUserCountController,
   getStatsController,
+  reschedulePatientAppointmentController,
   updateAppointementController,
 } from '../controllers/appointment.controller.js';
 
@@ -49,6 +50,13 @@ appointmentRouter.post(
   clerkMiddleware(),
   requireClerkAuth,
   cancelAppointmentController,
+);
+
+appointmentRouter.put(
+  '/:id/reschedule',
+  clerkMiddleware(),
+  requireClerkAuth,
+  reschedulePatientAppointmentController,
 );
 
 // ========================================
