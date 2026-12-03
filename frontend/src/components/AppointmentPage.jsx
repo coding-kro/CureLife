@@ -183,6 +183,22 @@ function getPaymentMethod(payment) {
   return method === 'Online' ? 'Online' : 'Cash';
 }
 
+function getPaymentStatus(appointment) {
+  return (
+    appointment?.payment?.status || appointment?.paymentStatus || 'Pending'
+  );
+}
+
+function getAppointmentFee(appointment) {
+  return (
+    appointment?.fees ??
+    appointment?.payment?.amount ??
+    appointment?.amount ??
+    appointment?.price ??
+    0
+  );
+}
+
 function getAppointmentStatus(item) {
   if (item?.status) {
     return String(item.status);
@@ -662,7 +678,9 @@ const AppointmentPage = () => {
         experience,
         date,
         time,
+        fees: getAppointmentFee(appointment),
         payment: getPaymentMethod(appointment.payment),
+        paymentStatus: getPaymentStatus(appointment),
         status: getAppointmentStatus(appointment),
         rescheduledTo: normalizeRescheduled(
           appointment.rescheduledTo || {
@@ -818,6 +836,30 @@ const AppointmentPage = () => {
                 <div className={cardStyles.badgesContainer}>
                   <PaymentBadge payment={item.payment} />
                   <StatusBadge itemStatus={item.status} />
+                </div>
+
+                <div className="mt-4 space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-4">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-600">Appointment Fee</span>
+                    <span className="font-semibold text-gray-900">
+                      ₹{item.fees}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-600">Payment Status</span>
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        item.paymentStatus === 'Paid'
+                          ? 'bg-green-100 text-green-700'
+                          : item.paymentStatus === 'Failed'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-yellow-100 text-yellow-700'
+                      }`}
+                    >
+                      {item.paymentStatus}
+                    </span>
+                  </div>
                 </div>
 
                 {!isTerminalStatus && (
