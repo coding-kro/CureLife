@@ -8,7 +8,7 @@ import Home from './pages/Home';
 import Add from './pages/Add';
 import List from './pages/List';
 import Appointments from './pages/Appointments';
-import SerDashboard from './pages/SerDashboard.jsx';
+import SerDashboard from './pages/SerDashboard';
 import AddSer from './pages/AddSer';
 import ListService from './pages/ListService';
 import ServiceAppointments from './pages/ServiceAppointments';
