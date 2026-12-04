@@ -11,7 +11,11 @@ if (!PUBLISHABLE_KEY) {
 }
 
 createRoot(document.getElementById('root')).render(
-  <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/">
+  <ClerkProvider
+    publishableKey={PUBLISHABLE_KEY}
+    proxyUrl="https://curelife-theta.vercel.app/__clerk"
+    afterSignOutUrl="/"
+  >
     <BrowserRouter>
       <App />
     </BrowserRouter>
