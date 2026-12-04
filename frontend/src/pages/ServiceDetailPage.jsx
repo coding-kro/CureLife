@@ -8,7 +8,6 @@ import {
   Phone,
 } from 'lucide-react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import { useAuth } from '@clerk/react';
 import toast, { Toaster } from 'react-hot-toast';
 import { serviceDetailStyles, iconSize } from '../assets/dummyStyles';
 
@@ -265,7 +264,8 @@ export default function ServiceDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const { isSignedIn, getToken } = useAuth();
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [isSignedIn, setIsSignedIn] = useState(false);
 
   const submittingRef = useRef(false);
 
@@ -287,6 +287,54 @@ export default function ServiceDetail() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+
+  // Load authenticated patient profile.
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchPatientProfile = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/patients/me`, {
+          credentials: 'include',
+        });
+
+        const json = await response.json().catch(() => ({}));
+
+        if (!response.ok || !json?.success) {
+          if (isMounted) setIsSignedIn(false);
+          return;
+        }
+
+        if (isMounted) {
+          setIsSignedIn(true);
+
+          const patient = json.patient || {};
+
+          setCustomerName((prev) => prev || patient.name || '');
+          setMobile(
+            (prev) =>
+              prev ||
+              String(patient.mobile || '')
+                .replace(/\D/g, '')
+                .slice(-10),
+          );
+          setEmail((prev) => prev || patient.email || '');
+        }
+      } catch (error) {
+        console.error('Failed to fetch patient profile:', error);
+
+        if (isMounted) setIsSignedIn(false);
+      } finally {
+        if (isMounted) setIsAuthReady(true);
+      }
+    };
+
+    fetchPatientProfile();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Retain the successful Razorpay response if backend verification fails.
   // This lets the patient retry verification without paying again.
@@ -409,22 +457,14 @@ export default function ServiceDetail() {
     };
   }, [id]);
 
-  // Verify payment using a fresh Clerk token.
+  // Verify payment using the patient JWT cookie.
   const verifyPaymentOnServer = async (paymentResponse) => {
-    const token = await getToken({ skipCache: true });
-
-    if (!token) {
-      throw new Error(
-        'Unable to get a valid authentication token. Please sign in again.',
-      );
-    }
-
     const response = await fetch(`${SERVICE_APPOINTMENTS_URL}/confirm`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         razorpay_order_id: paymentResponse.razorpay_order_id,
@@ -447,6 +487,11 @@ export default function ServiceDetail() {
   // Retry server verification without creating another appointment/order.
   const handleRetryVerification = async () => {
     if (!pendingVerification || submittingRef.current) return;
+
+    if (!isAuthReady || !isSignedIn) {
+      toast.error('Please sign in again to verify your payment.');
+      return;
+    }
 
     submittingRef.current = true;
     setSubmitting(true);
@@ -504,6 +549,11 @@ export default function ServiceDetail() {
       return;
     }
 
+    if (!isAuthReady) {
+      toast.error('Authentication is still loading. Please try again.');
+      return;
+    }
+
     if (!isSignedIn) {
       toast.error('Please sign in to book an appointment.');
       return;
@@ -522,14 +572,6 @@ export default function ServiceDetail() {
     let appointmentCreated = false;
 
     try {
-      const token = await getToken({ skipCache: true });
-
-      if (!token) {
-        throw new Error(
-          'Authentication token not available. Please sign in again.',
-        );
-      }
-
       // Backend calculates the actual fee from MongoDB.
       const payload = {
         serviceId: service.id,
@@ -546,12 +588,12 @@ export default function ServiceDetail() {
       const headers = {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
       };
 
       // Step 1: Create appointment / payment order.
       const response = await fetch(SERVICE_APPOINTMENTS_URL, {
         method: 'POST',
+        credentials: 'include',
         headers,
         body: JSON.stringify(payload),
       });

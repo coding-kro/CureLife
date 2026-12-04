@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { navbarStyles } from '../assets/dummyStyles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Show, useClerk, UserButton } from '@clerk/react';
 import logo from '../assets/public/logo.png';
 import { Key, Menu, User, X, LogOut } from 'lucide-react';
+
+const API_BASE = (
+  import.meta.env.VITE_API_BASE || 'http://localhost:3000/api'
+).replace(/\/$/, '');
 
 const STORAGE_KEY = 'doctorToken_v1';
 
@@ -31,7 +34,6 @@ const getDoctorInfo = () => {
     }
 
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-
     const paddedBase64 = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
 
     const payload = JSON.parse(atob(paddedBase64));
@@ -53,10 +55,10 @@ const Navbar = () => {
   const [showNavbar, setShowNavbar] = useState(true);
 
   const [doctorInfo, setDoctorInfo] = useState(getDoctorInfo);
+  const [patient, setPatient] = useState(null);
 
   const location = useLocation();
   const navigate = useNavigate();
-  const clerk = useClerk();
 
   const navRef = useRef(null);
   const lastScrollY = useRef(0);
@@ -68,6 +70,51 @@ const Navbar = () => {
   const doctorAppointmentsUrl = doctorInfo.doctorId
     ? `/doctor-admin/${doctorInfo.doctorId}/appointments`
     : '/doctor-admin/login';
+
+  // -----------------------------------------
+  // Patient authentication
+  // -----------------------------------------
+
+  const fetchPatientProfile = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/patients/me`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        setPatient(null);
+        return;
+      }
+
+      const data = await response.json();
+
+      setPatient(data.success ? data.patient : null);
+    } catch (error) {
+      console.error('Patient authentication check failed:', error);
+      setPatient(null);
+    }
+  };
+
+  useEffect(() => {
+    fetchPatientProfile();
+
+    const handlePatientAuthChange = () => {
+      fetchPatientProfile();
+    };
+
+    window.addEventListener('patient-auth-changed', handlePatientAuthChange);
+
+    return () => {
+      window.removeEventListener(
+        'patient-auth-changed',
+        handlePatientAuthChange,
+      );
+    };
+  }, [location.pathname]);
 
   // -----------------------------------------
   // Scroll behavior
@@ -111,14 +158,12 @@ const Navbar = () => {
     };
 
     window.addEventListener('doctor-auth-changed', updateDoctorAuth);
-
     window.addEventListener('storage', handleStorage);
 
     updateDoctorAuth();
 
     return () => {
       window.removeEventListener('doctor-auth-changed', updateDoctorAuth);
-
       window.removeEventListener('storage', handleStorage);
     };
   }, [location.pathname]);
@@ -185,12 +230,44 @@ const Navbar = () => {
   };
 
   // -----------------------------------------
-  // Patient login
+  // Patient login navigation
   // -----------------------------------------
 
   const handlePatientLogin = () => {
     setIsOpen(false);
-    clerk.openSignIn();
+    navigate('/login');
+  };
+
+  // -----------------------------------------
+  // Patient logout
+  // -----------------------------------------
+
+  const handlePatientLogout = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/patients/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+        },
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Patient logout failed.');
+      }
+
+      setPatient(null);
+      setIsOpen(false);
+
+      window.dispatchEvent(new Event('patient-auth-changed'));
+
+      navigate('/');
+    } catch (error) {
+      console.error('Patient logout error:', error);
+      await fetchPatientProfile();
+    }
   };
 
   return (
@@ -256,32 +333,49 @@ const Navbar = () => {
             <div className={navbarStyles.rightContainer}>
               {/* Patient signed out */}
 
-              <Show when="signed-out">
-                <Link
-                  to="/doctor-admin/login"
-                  className={navbarStyles.doctorAdminButton}
-                >
-                  <User className={navbarStyles.doctorAdminIcon} />
+              {!patient && (
+                <>
+                  <Link
+                    to="/doctor-admin/login"
+                    className={navbarStyles.doctorAdminButton}
+                  >
+                    <User className={navbarStyles.doctorAdminIcon} />
 
-                  <span className={navbarStyles.doctorAdminText}>
-                    Doctor Admin
-                  </span>
-                </Link>
+                    <span className={navbarStyles.doctorAdminText}>
+                      Doctor Admin
+                    </span>
+                  </Link>
 
-                <button
-                  onClick={handlePatientLogin}
-                  className={navbarStyles.loginButton}
-                >
-                  <Key className={navbarStyles.loginIcon} />
-                  Login
-                </button>
-              </Show>
+                  <button
+                    onClick={handlePatientLogin}
+                    className={navbarStyles.loginButton}
+                    type="button"
+                  >
+                    <Key className={navbarStyles.loginIcon} />
+                    Login
+                  </button>
+                </>
+              )}
 
               {/* Patient signed in */}
 
-              <Show when="signed-in">
-                <UserButton />
-              </Show>
+              {patient && (
+                <div className="flex items-center gap-3">
+                  <span className="hidden text-sm font-medium sm:inline">
+                    {patient.name || 'Patient'}
+                  </span>
+
+                  <button
+                    onClick={handlePatientLogout}
+                    className={navbarStyles.doctorAdminButton}
+                    type="button"
+                  >
+                    <LogOut className={navbarStyles.doctorAdminIcon} />
+
+                    <span className={navbarStyles.doctorAdminText}>Logout</span>
+                  </button>
+                </div>
+              )}
 
               {/* Doctor dashboard */}
 
@@ -393,7 +487,21 @@ const Navbar = () => {
               {/* Patient Authentication */}
 
               <div className={navbarStyles.mobileLoginContainer}>
-                <Show when="signed-out">
+                {patient ? (
+                  <div className="flex flex-col items-center justify-center gap-3">
+                    <span className="text-sm font-medium">
+                      {patient.name || 'Patient Account'}
+                    </span>
+
+                    <button
+                      onClick={handlePatientLogout}
+                      className={navbarStyles.mobileLoginButton}
+                      type="button"
+                    >
+                      Patient Logout
+                    </button>
+                  </div>
+                ) : (
                   <button
                     onClick={handlePatientLogin}
                     className={navbarStyles.mobileLoginButton}
@@ -401,15 +509,7 @@ const Navbar = () => {
                   >
                     Patient Login
                   </button>
-                </Show>
-
-                <Show when="signed-in">
-                  <div className="flex items-center justify-center gap-3">
-                    <span className="text-sm font-medium">Patient Account</span>
-
-                    <UserButton />
-                  </div>
-                </Show>
+                )}
               </div>
             </div>
           )}

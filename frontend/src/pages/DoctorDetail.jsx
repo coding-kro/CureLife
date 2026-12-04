@@ -18,7 +18,6 @@ import {
 import { toast, ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 
-import { useAuth, useUser } from '@clerk/react';
 import { doctorDetailStyles } from '../assets/dummyStyles';
 
 const API_BASE = (
@@ -178,9 +177,8 @@ export default function DoctorDetail() {
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Clerk authentication
-  const { getToken, isLoaded: authLoaded } = useAuth();
-  const { isSignedIn, user, isLoaded: userLoaded } = useUser();
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [isSignedIn, setIsSignedIn] = useState(false);
 
   /* INITIAL ANIMATION */
 
@@ -188,32 +186,51 @@ export default function DoctorDetail() {
     setIsVisible(true);
   }, []);
 
-  /* PREFILL PATIENT DETAILS FROM CLERK */
+  /* PREFILL PATIENT DETAILS FROM JWT PROFILE */
 
   useEffect(() => {
-    if (!userLoaded || !user) return;
+    let isMounted = true;
 
-    const fullName =
-      user.fullName || `${user.firstName || ''} ${user.lastName || ''}`.trim();
+    const fetchPatientProfile = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/patients/me`, {
+          credentials: 'include',
+        });
 
-    const primaryPhone = user.primaryPhoneNumber?.phoneNumber;
+        const body = await response.json().catch(() => ({}));
 
-    const secondaryPhone = user.phoneNumbers?.[0]?.phoneNumber || '';
+        if (!response.ok || !body?.success) {
+          if (isMounted) setIsSignedIn(false);
+          return;
+        }
 
-    const phone = normalizePhoneTo10(primaryPhone || secondaryPhone);
+        if (isMounted) {
+          setIsSignedIn(true);
 
-    const email =
-      user.primaryEmailAddress?.emailAddress ||
-      user.emailAddresses?.[0]?.emailAddress ||
-      '';
+          const patient = body.patient || {};
 
-    setFormData((prev) => ({
-      ...prev,
-      name: prev.name || fullName || '',
-      mobile: prev.mobile || phone,
-      email: prev.email || email,
-    }));
-  }, [userLoaded, user]);
+          setFormData((prev) => ({
+            ...prev,
+            name: prev.name || patient.name || '',
+            mobile: prev.mobile || normalizePhoneTo10(patient.mobile || ''),
+            email: prev.email || patient.email || '',
+          }));
+        }
+      } catch (error) {
+        console.error('Failed to fetch patient profile:', error);
+
+        if (isMounted) setIsSignedIn(false);
+      } finally {
+        if (isMounted) setIsAuthReady(true);
+      }
+    };
+
+    fetchPatientProfile();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   /* FETCH DOCTOR */
 
@@ -381,7 +398,7 @@ export default function DoctorDetail() {
       return;
     }
 
-    if (!authLoaded || !userLoaded) {
+    if (!isAuthReady) {
       toast.error('Authentication is still loading. Please try again.', {
         position: 'top-center',
       });
@@ -398,12 +415,6 @@ export default function DoctorDetail() {
     setIsSubmitting(true);
 
     try {
-      const token = await getToken();
-
-      if (!token) {
-        throw new Error('Unable to obtain your authentication token.');
-      }
-
       const dateISO = getLocalDateKey(selectedDate);
 
       /*
@@ -426,9 +437,9 @@ export default function DoctorDetail() {
 
       const response = await fetch(`${API_BASE}/api/appointments`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
       });
@@ -535,24 +546,15 @@ export default function DoctorDetail() {
 
       /* STEP 6: VERIFY PAYMENT ON BACKEND */
 
-      // Get a fresh Clerk session token after Razorpay checkout.
-      const freshToken = await getToken({ skipCache: true });
-
-      if (!freshToken) {
-        throw new Error(
-          'Your login session could not be refreshed. Please sign in again.',
-        );
-      }
-
       const paymentResponse = checkoutResult.response;
 
       const verificationResponse = await fetch(
         `${API_BASE}/api/appointments/confirm`,
         {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${freshToken}`,
           },
           body: JSON.stringify({
             razorpay_order_id: paymentResponse.razorpay_order_id,

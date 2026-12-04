@@ -18,7 +18,6 @@ import {
   XCircle,
 } from 'lucide-react';
 
-import { useAuth } from '@clerk/react';
 import toast, { Toaster } from 'react-hot-toast';
 
 // API CONFIGURATION
@@ -30,6 +29,7 @@ const API_BASE = (
 const API = axios.create({
   baseURL: API_BASE,
   timeout: 15000,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -308,7 +308,8 @@ const StatusBadge = ({ itemStatus }) => {
 // APPOINTMENT PAGE
 
 const AppointmentPage = () => {
-  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [isSignedIn, setIsSignedIn] = useState(false);
 
   const [loadingDoctors, setLoadingDoctors] = useState(true);
   const [loadingServices, setLoadingServices] = useState(true);
@@ -330,85 +331,94 @@ const AppointmentPage = () => {
     useState(null);
 
   // AUTHENTICATED API REQUEST
+  // CHECK PATIENT AUTHENTICATION
 
-  const getAuthHeaders = useCallback(async () => {
-    const token = await getToken();
+  useEffect(() => {
+    let isMounted = true;
 
-    if (!token) {
-      throw new Error(
-        'Authentication token unavailable. Please sign in again.',
-      );
-    }
+    const checkPatientAuth = async () => {
+      try {
+        const response = await API.get('/api/patients/me');
 
-    return {
-      Authorization: `Bearer ${token}`,
+        if (isMounted) {
+          setIsSignedIn(Boolean(response.data?.success));
+        }
+      } catch (error) {
+        if (isMounted) {
+          setIsSignedIn(false);
+        }
+      } finally {
+        if (isMounted) {
+          setIsAuthReady(true);
+        }
+      }
     };
-  }, [getToken]);
+
+    checkPatientAuth();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // CANCEL DOCTOR APPOINTMENT
 
-  const handleCancelAppointment = useCallback(
-    async (appointmentId) => {
-      if (!appointmentId) {
-        toast.error('Invalid appointment ID.');
-        return;
-      }
+  const handleCancelAppointment = useCallback(async (appointmentId) => {
+    if (!appointmentId) {
+      toast.error('Invalid appointment ID.');
+      return;
+    }
 
-      const confirmed = window.confirm(
-        'Are you sure you want to cancel this appointment?',
+    const confirmed = window.confirm(
+      'Are you sure you want to cancel this appointment?',
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setCancelingAppointmentId(appointmentId);
+
+      const response = await API.post(
+        `/api/appointments/${appointmentId}/cancel`,
+        {},
       );
 
-      if (!confirmed) return;
+      const updatedAppointment = response?.data?.appointment;
 
-      try {
-        setCancelingAppointmentId(appointmentId);
+      setDoctorAppts((currentAppointments) =>
+        currentAppointments.map((appointment) => {
+          const currentId = appointment._id || appointment.id;
 
-        const headers = await getAuthHeaders();
+          if (String(currentId) !== String(appointmentId)) {
+            return appointment;
+          }
 
-        const response = await API.post(
-          `/api/appointments/${appointmentId}/cancel`,
-          {},
-          { headers },
-        );
+          return {
+            ...appointment,
+            ...(updatedAppointment || {}),
+            status: updatedAppointment?.status || 'Canceled',
+          };
+        }),
+      );
 
-        const updatedAppointment = response?.data?.appointment;
+      toast.success(
+        response?.data?.message || 'Appointment canceled successfully.',
+      );
+    } catch (error) {
+      console.error(
+        'Failed to cancel appointment:',
+        error?.response?.data || error.message,
+      );
 
-        setDoctorAppts((currentAppointments) =>
-          currentAppointments.map((appointment) => {
-            const currentId = appointment._id || appointment.id;
-
-            if (String(currentId) !== String(appointmentId)) {
-              return appointment;
-            }
-
-            return {
-              ...appointment,
-              ...(updatedAppointment || {}),
-              status: updatedAppointment?.status || 'Canceled',
-            };
-          }),
-        );
-
-        toast.success(
-          response?.data?.message || 'Appointment canceled successfully.',
-        );
-      } catch (error) {
-        console.error(
-          'Failed to cancel appointment:',
-          error?.response?.data || error.message,
-        );
-
-        toast.error(
-          error?.response?.data?.message ||
-            error.message ||
-            'Unable to cancel appointment.',
-        );
-      } finally {
-        setCancelingAppointmentId(null);
-      }
-    },
-    [getAuthHeaders],
-  );
+      toast.error(
+        error?.response?.data?.message ||
+          error.message ||
+          'Unable to cancel appointment.',
+      );
+    } finally {
+      setCancelingAppointmentId(null);
+    }
+  }, []);
 
   // OPEN RESCHEDULE FORM
 
@@ -452,15 +462,12 @@ const AppointmentPage = () => {
       try {
         setReschedulingAppointmentId(appointmentId);
 
-        const headers = await getAuthHeaders();
-
         const response = await API.put(
           `/api/appointments/${appointmentId}/reschedule`,
           {
             date: rescheduleDate,
             time: rescheduleTime,
           },
-          { headers },
         );
 
         const updatedAppointment = response?.data?.appointment;
@@ -507,13 +514,13 @@ const AppointmentPage = () => {
         setReschedulingAppointmentId(null);
       }
     },
-    [getAuthHeaders, rescheduleDate, rescheduleTime, handleCloseReschedule],
+    [rescheduleDate, rescheduleTime, handleCloseReschedule],
   );
 
   // LOAD DOCTOR APPOINTMENTS
 
   const loadDoctorAppointments = useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isAuthReady) return;
 
     if (!isSignedIn) {
       setDoctorAppts([]);
@@ -526,11 +533,7 @@ const AppointmentPage = () => {
     setDoctorError('');
 
     try {
-      const headers = await getAuthHeaders();
-
-      const response = await API.get('/api/appointments/me', {
-        headers,
-      });
+      const response = await API.get('/api/appointments/me');
 
       const appointments = getResponseArray(response);
 
@@ -559,12 +562,12 @@ const AppointmentPage = () => {
     } finally {
       setLoadingDoctors(false);
     }
-  }, [isLoaded, isSignedIn, getAuthHeaders]);
+  }, [isAuthReady, isSignedIn]);
 
   // LOAD SERVICE APPOINTMENTS
 
   const loadServiceAppointments = useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isAuthReady) return;
 
     if (!isSignedIn) {
       setServiceAppts([]);
@@ -577,11 +580,7 @@ const AppointmentPage = () => {
     setServiceError('');
 
     try {
-      const headers = await getAuthHeaders();
-
-      const response = await API.get('/api/service-appointments/me', {
-        headers,
-      });
+      const response = await API.get('/api/service-appointments/me');
 
       const appointments = getResponseArray(response);
 
@@ -602,26 +601,34 @@ const AppointmentPage = () => {
     } finally {
       setLoadingServices(false);
     }
-  }, [isLoaded, isSignedIn, getAuthHeaders]);
+  }, [isAuthReady, isSignedIn]);
 
   // LOAD DATA WHEN AUTHENTICATION IS READY
 
   useEffect(() => {
-    if (!isLoaded) return;
+    if (!isAuthReady) return;
 
     if (!isSignedIn) {
       setDoctorAppts([]);
       setServiceAppts([]);
+
       setDoctorError('Please sign in to view your appointments.');
       setServiceError('Please sign in to view your service bookings.');
+
       setLoadingDoctors(false);
       setLoadingServices(false);
+
       return;
     }
 
     loadDoctorAppointments();
     loadServiceAppointments();
-  }, [isLoaded, isSignedIn, loadDoctorAppointments, loadServiceAppointments]);
+  }, [
+    isAuthReady,
+    isSignedIn,
+    loadDoctorAppointments,
+    loadServiceAppointments,
+  ]);
 
   // DOCTOR APPOINTMENT DATA
 
@@ -752,7 +759,7 @@ const AppointmentPage = () => {
 
   // AUTH LOADING STATE
 
-  if (!isLoaded) {
+  if (!isAuthReady) {
     return (
       <div className={appointmentPageStyles.pageContainer}>
         <div className={appointmentPageStyles.maxWidthContainer}>
