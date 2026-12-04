@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
+import { clerkMiddleware } from '@clerk/express';
 
 import { doctorRouter } from './routes/doctor.route.js';
 import { serviceRouter } from './routes/service.route.js';
@@ -9,6 +10,14 @@ import { serviceAppointmentRouter } from './routes/serviceAppointment.route.js';
 import { adminRouter } from './routes/admin.route.js';
 
 export const app = express();
+
+app.use(
+  clerkMiddleware({
+    frontendApiProxy: {
+      enabled: true,
+    },
+  }),
+);
 
 const allowedOrigins = [
   process.env.ADMIN_URL || 'http://localhost:5173',
