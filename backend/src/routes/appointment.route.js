@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import { clerkMiddleware } from '@clerk/express';
 
 import {
   cancelAppointmentController,
@@ -14,53 +13,32 @@ import {
   updateAppointementController,
 } from '../controllers/appointment.controller.js';
 
-import { requireClerkAuth } from '../middlewares/auth.middleware.js';
+import { patientAuth } from '../middlewares/patientAuth.js';
 import { doctorAuth } from '../middlewares/doctorAuth.js';
 import { adminAuth } from '../middlewares/adminAuth.js';
 
 export const appointmentRouter = Router();
 
 // ========================================
-// PATIENT ROUTES — Clerk Authentication
+// PATIENT ROUTES — CUSTOM JWT
 // ========================================
 
-appointmentRouter.post(
-  '/',
-  clerkMiddleware(),
-  requireClerkAuth,
-  createAppointmentController,
-);
+appointmentRouter.post('/', patientAuth, createAppointmentController);
 
-appointmentRouter.get(
-  '/me',
-  clerkMiddleware(),
-  requireClerkAuth,
-  getAppointementsByPatientController,
-);
+appointmentRouter.get('/me', patientAuth, getAppointementsByPatientController);
 
-appointmentRouter.post(
-  '/confirm',
-  clerkMiddleware(),
-  requireClerkAuth,
-  confirmPaymentController,
-);
+appointmentRouter.post('/confirm', patientAuth, confirmPaymentController);
 
-appointmentRouter.post(
-  '/:id/cancel',
-  clerkMiddleware(),
-  requireClerkAuth,
-  cancelAppointmentController,
-);
+appointmentRouter.post('/:id/cancel', patientAuth, cancelAppointmentController);
 
 appointmentRouter.put(
   '/:id/reschedule',
-  clerkMiddleware(),
-  requireClerkAuth,
+  patientAuth,
   reschedulePatientAppointmentController,
 );
 
 // ========================================
-// DOCTOR ROUTES — Doctor JWT Authentication
+// DOCTOR ROUTES — DOCTOR JWT
 // ========================================
 
 appointmentRouter.get(
@@ -72,7 +50,7 @@ appointmentRouter.get(
 appointmentRouter.put('/:id', doctorAuth, updateAppointementController);
 
 // ========================================
-// ADMIN ROUTES — Admin JWT Authentication
+// ADMIN ROUTES — ADMIN JWT
 // ========================================
 
 appointmentRouter.get('/', adminAuth, getAppointementsController);

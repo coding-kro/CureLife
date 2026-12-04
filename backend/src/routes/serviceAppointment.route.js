@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import { clerkMiddleware } from '@clerk/express';
 
 import {
   cancelServiceAppointmentsController,
@@ -12,40 +11,36 @@ import {
   updateServiceAppointmentController,
 } from '../controllers/serviceAppointment.controller.js';
 
-import { requireClerkAuth } from '../middlewares/auth.middleware.js';
+import { patientAuth } from '../middlewares/patientAuth.js';
 import { adminAuth } from '../middlewares/adminAuth.js';
 
 export const serviceAppointmentRouter = Router();
 
 // ========================================
-// PATIENT ROUTES — CLERK AUTHENTICATION
+// PATIENT ROUTES — CUSTOM JWT AUTHENTICATION
 // ========================================
 
 serviceAppointmentRouter.post(
   '/',
-  clerkMiddleware(),
-  requireClerkAuth,
+  patientAuth,
   createServiceAppointmentController,
 );
 
 serviceAppointmentRouter.post(
   '/confirm',
-  clerkMiddleware(),
-  requireClerkAuth,
+  patientAuth,
   confirmServicePaymentController,
 );
 
 serviceAppointmentRouter.get(
   '/me',
-  clerkMiddleware(),
-  requireClerkAuth,
+  patientAuth,
   getServicesAppointementsByPatient,
 );
 
 serviceAppointmentRouter.post(
   '/:id/cancel',
-  clerkMiddleware(),
-  requireClerkAuth,
+  patientAuth,
   cancelServiceAppointmentsController,
 );
 

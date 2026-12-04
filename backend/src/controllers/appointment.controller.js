@@ -4,7 +4,7 @@ import Razorpay from 'razorpay';
 
 import { appointmentModel } from '../models/appointment.model.js';
 import { doctorModel } from '../models/doctor.model.js';
-import { clerkClient } from '@clerk/clerk-sdk-node';
+import { patientModel } from '../models/patient.model.js';
 
 // ========================================
 // RAZORPAY CONFIGURATION
@@ -24,8 +24,8 @@ const MAJOR_ADMIN_ID = process.env.MAJOR_ADMIN_ID || null;
 // HELPERS
 // ========================================
 
-const resolveClerkUserId = (req) => {
-  return req.authUserId || req.auth?.userId || null;
+const getPatientIdFromRequest = (req) => {
+  return req.patient?._id?.toString() || null;
 };
 
 const isValidObjectId = (id) => mongoose.isValidObjectId(id);
@@ -113,7 +113,7 @@ export const getAppointementsController = async (req, res) => {
       mobile,
       status,
       search = '',
-      patientClerkId,
+      patientId,
       createdBy,
     } = req.query;
 
@@ -135,7 +135,7 @@ export const getAppointementsController = async (req, res) => {
     if (mobile) filter.mobile = mobile;
     if (status) filter.status = status;
 
-    if (patientClerkId) filter.createdBy = patientClerkId;
+    if (patientId) filter.createdBy = patientId;
     if (createdBy) filter.createdBy = createdBy;
 
     Object.assign(filter, buildSearchFilter(search));
@@ -179,9 +179,9 @@ export const getAppointementsController = async (req, res) => {
 
 export const getAppointementsByPatientController = async (req, res) => {
   try {
-    const clerkUserId = resolveClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return res.status(401).json({
         success: false,
         message: 'Authentication required',
@@ -189,7 +189,7 @@ export const getAppointementsByPatientController = async (req, res) => {
     }
 
     const appointments = await appointmentModel
-      .find({ createdBy: clerkUserId })
+      .find({ createdBy: patientId })
       .sort({ date: 1, time: 1 })
       .populate('doctorId', 'name specialization imageUrl image')
       .lean();
@@ -227,9 +227,9 @@ export const createAppointmentController = async (req, res) => {
       paymentMethod = 'Online',
     } = req.body || {};
 
-    const clerkUserId = resolveClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return res.status(401).json({
         success: false,
         message: 'Authentication required',
@@ -327,7 +327,7 @@ export const createAppointmentController = async (req, res) => {
     const baseAppointment = {
       owner: doctor.owner || MAJOR_ADMIN_ID || String(doctor._id),
 
-      createdBy: clerkUserId,
+      createdBy: patientId,
       patientName: patientName.trim(),
       mobile: mobile.trim(),
       age: age === '' || age == null ? null : Number(age),
@@ -413,7 +413,7 @@ export const createAppointmentController = async (req, res) => {
       notes: {
         doctorId: String(doctor._id),
         patientName: patientName.trim().slice(0, 100),
-        clerkUserId,
+        patientId,
       },
     });
 
@@ -463,9 +463,9 @@ export const confirmPaymentController = async (req, res) => {
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } =
       req.body || {};
 
-    const clerkUserId = resolveClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return res.status(401).json({
         success: false,
         message: 'Authentication required',
@@ -503,7 +503,7 @@ export const confirmPaymentController = async (req, res) => {
     // Only the patient who created this order can confirm it.
     const appointment = await appointmentModel.findOne({
       sessionId: razorpay_order_id,
-      createdBy: clerkUserId,
+      createdBy: patientId,
     });
 
     if (!appointment) {
@@ -600,7 +600,7 @@ export const confirmPaymentController = async (req, res) => {
     const updatedAppointment = await appointmentModel.findOneAndUpdate(
       {
         _id: appointment._id,
-        createdBy: clerkUserId,
+        createdBy: patientId,
         sessionId: razorpay_order_id,
         'payment.status': 'Pending',
         status: { $ne: 'Canceled' },
@@ -822,9 +822,9 @@ export const updateAppointementController = async (req, res) => {
 export const cancelAppointmentController = async (req, res) => {
   try {
     const { id } = req.params;
-    const clerkUserId = resolveClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return res.status(401).json({
         success: false,
         message: 'Authentication required',
@@ -840,7 +840,7 @@ export const cancelAppointmentController = async (req, res) => {
 
     const appointment = await appointmentModel.findOne({
       _id: id,
-      createdBy: clerkUserId,
+      createdBy: patientId,
     });
 
     if (!appointment) {
@@ -894,9 +894,9 @@ export const reschedulePatientAppointmentController = async (req, res) => {
     const { id } = req.params;
     const { date, time } = req.body || {};
 
-    const clerkUserId = resolveClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return res.status(401).json({
         success: false,
         message: 'Authentication required',
@@ -924,7 +924,7 @@ export const reschedulePatientAppointmentController = async (req, res) => {
 
     const appointment = await appointmentModel.findOne({
       _id: id,
-      createdBy: clerkUserId,
+      createdBy: patientId,
     });
 
     if (!appointment) {
@@ -944,7 +944,6 @@ export const reschedulePatientAppointmentController = async (req, res) => {
     const requestedDate = date.trim();
     const requestedTime = time.trim();
 
-    // Prevent booking a slot already occupied by another active appointment.
     const duplicate = await appointmentModel.findOne({
       _id: { $ne: appointment._id },
       doctorId: appointment.doctorId,
@@ -960,12 +959,11 @@ export const reschedulePatientAppointmentController = async (req, res) => {
       });
     }
 
-    // Update only the appointment belonging to this patient.
     const updatedAppointment = await appointmentModel
       .findOneAndUpdate(
         {
           _id: appointment._id,
-          createdBy: clerkUserId,
+          createdBy: patientId,
           status: { $nin: ['Completed', 'Canceled'] },
         },
         {
@@ -1129,24 +1127,26 @@ export const getAppointmentByDoctorController = async (req, res) => {
 };
 
 // ========================================
-// REGISTERED CLERK USER COUNT — ADMIN
+// REGISTERED  USER COUNT — ADMIN
 // ========================================
 
 export const getRegisterUserCountController = async (req, res) => {
   try {
-    const result = await clerkClient.users.getCount();
+    const totalUsers = await patientModel.countDocuments({
+      isActive: true,
+    });
 
     return res.status(200).json({
       success: true,
-      totalUsers: result,
-      message: 'Registered user count fetched successfully',
+      totalUsers,
+      message: 'Registered patient count fetched successfully',
     });
   } catch (error) {
     console.error('getRegisterUserCountController:', error);
 
     return res.status(500).json({
       success: false,
-      message: 'Unable to fetch registered user count',
+      message: 'Unable to fetch registered patient count',
     });
   }
 };

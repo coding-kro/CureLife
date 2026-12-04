@@ -15,7 +15,9 @@ const razorpay =
 
 // HELPERS
 
-const getClerkUserId = (req) => req.authUserId || null;
+const getPatientIdFromRequest = (req) => {
+  return req.patient?._id?.toString() || null;
+};
 
 const isValidObjectId = (id) => mongoose.isValidObjectId(id);
 
@@ -160,9 +162,9 @@ export const createServiceAppointmentController = async (req, res) => {
   let createdOrderId = null;
 
   try {
-    const clerkUserId = getClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return sendError(res, 401, 'Please sign in to book an appointment.');
     }
 
@@ -280,7 +282,7 @@ export const createServiceAppointmentController = async (req, res) => {
     }
 
     const base = {
-      createdBy: clerkUserId,
+      createdBy: patientId,
       patientName: patientName.trim(),
       mobile: mobile.trim(),
       age: numericAge,
@@ -350,7 +352,7 @@ export const createServiceAppointmentController = async (req, res) => {
         receipt,
         notes: {
           serviceId: String(service._id),
-          clerkUserId,
+          patientId,
         },
       });
 
@@ -410,9 +412,9 @@ export const createServiceAppointmentController = async (req, res) => {
 
 export const confirmServicePaymentController = async (req, res) => {
   try {
-    const clerkUserId = getClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return sendError(res, 401, 'Please sign in to verify payment.');
     }
 
@@ -432,7 +434,7 @@ export const confirmServicePaymentController = async (req, res) => {
 
     const appointment = await serviceAppointmentModel.findOne({
       'payment.sessionId': orderId,
-      createdBy: clerkUserId,
+      createdBy: patientId,
     });
 
     if (!appointment) {
@@ -504,7 +506,7 @@ export const confirmServicePaymentController = async (req, res) => {
     const updated = await serviceAppointmentModel.findOneAndUpdate(
       {
         _id: appointment._id,
-        createdBy: clerkUserId,
+        createdBy: patientId,
         'payment.sessionId': orderId,
         'payment.status': 'Pending',
         status: { $ne: 'Canceled' },
@@ -893,10 +895,10 @@ export const updateServiceAppointmentController = async (req, res) => {
 
 export const cancelServiceAppointmentsController = async (req, res) => {
   try {
-    const clerkUserId = getClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
     const { id } = req.params;
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return sendError(res, 401, 'Authentication is required.');
     }
 
@@ -906,7 +908,7 @@ export const cancelServiceAppointmentsController = async (req, res) => {
 
     const appointment = await serviceAppointmentModel.findOne({
       _id: id,
-      createdBy: clerkUserId,
+      createdBy: patientId,
     });
 
     if (!appointment) {
@@ -1031,14 +1033,14 @@ export const getServiceAppointmentsStatsController = async (req, res) => {
 
 export const getServicesAppointementsByPatient = async (req, res) => {
   try {
-    const clerkUserId = getClerkUserId(req);
+    const patientId = getPatientIdFromRequest(req);
 
-    if (!clerkUserId) {
+    if (!patientId) {
       return sendError(res, 401, 'Please sign in to view your appointments.');
     }
 
     const appointments = await serviceAppointmentModel
-      .find({ createdBy: clerkUserId })
+      .find({ createdBy: patientId })
       .populate('serviceId', 'name price imageUrl')
       .sort({ createdAt: -1 })
       .lean();

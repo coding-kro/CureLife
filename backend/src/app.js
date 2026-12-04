@@ -1,23 +1,15 @@
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import { clerkMiddleware } from '@clerk/express';
 
 import { doctorRouter } from './routes/doctor.route.js';
 import { serviceRouter } from './routes/service.route.js';
 import { appointmentRouter } from './routes/appointment.route.js';
 import { serviceAppointmentRouter } from './routes/serviceAppointment.route.js';
 import { adminRouter } from './routes/admin.route.js';
+import { patientRouter } from './routes/patient.route.js';
 
 export const app = express();
-
-app.use(
-  clerkMiddleware({
-    frontendApiProxy: {
-      enabled: true,
-    },
-  }),
-);
 
 const allowedOrigins = [
   process.env.ADMIN_URL || 'http://localhost:5173',
@@ -61,6 +53,7 @@ app.use('/api/services', serviceRouter);
 app.use('/api/appointments', appointmentRouter);
 app.use('/api/service-appointments', serviceAppointmentRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/patients', patientRouter);
 
 // 404 handler
 app.use((req, res) => {
