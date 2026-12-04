@@ -12,6 +12,7 @@ import EditProfile from './doctor/EditProfile';
 import Appointments from './pages/Appointments';
 import { useEffect, useState } from 'react';
 import { CircleChevronUp } from 'lucide-react';
+import PatientAuth from './pages/PatientAuth';
 
 const ScrollToTop = () => {
   const { pathname } = useLocation();
@@ -85,6 +86,9 @@ const App = () => {
             path="/doctor-admin/:id/profile/edit"
             element={<EditProfile />}
           />
+
+          <Route path="/login" element={<PatientAuth />} />
+          <Route path="/register" element={<PatientAuth />} />
         </Routes>
       </div>
 
