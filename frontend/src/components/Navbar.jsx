@@ -77,7 +77,7 @@ const Navbar = () => {
 
   const fetchPatientProfile = async () => {
     try {
-      const response = await fetch(`${API_BASE}/patients/me`, {
+      const response = await fetch(`${API_BASE}/api/patients/me`, {
         method: 'GET',
         credentials: 'include',
         headers: {
@@ -244,7 +244,7 @@ const Navbar = () => {
 
   const handlePatientLogout = async () => {
     try {
-      const response = await fetch(`${API_BASE}/patients/logout`, {
+      const response = await fetch(`${API_BASE}/api/patients/logout`, {
         method: 'POST',
         credentials: 'include',
         headers: {
